@@ -29,10 +29,20 @@ interface GoalCardProps {
   onEdit: (goalId: string) => void;
   onDelete: (goalId: string) => void;
   onToggleStatus: (goalId: string, status: string) => void;
+  onLogProgress?: (goalId: string) => void;
+  onLinkHabit?: (goalId: string) => void;
   onClick?: (goalId: string) => void;
 }
 
-export function GoalCard({ goal, onEdit, onDelete, onToggleStatus, onClick }: GoalCardProps) {
+export function GoalCard({
+  goal,
+  onEdit,
+  onDelete,
+  onToggleStatus,
+  onLogProgress,
+  onLinkHabit,
+  onClick,
+}: GoalCardProps) {
   const progress = Math.min((goal.currentValue / goal.targetValue) * 100, 100);
   const isCompleted = goal.status === "COMPLETED";
   const isPaused = goal.status === "PAUSED";
@@ -82,6 +92,22 @@ export function GoalCard({ goal, onEdit, onDelete, onToggleStatus, onClick }: Go
               <Pencil className="h-4 w-4 mr-2" />
               Modifier
             </DropdownMenuItem>
+            {onLogProgress && (
+              <DropdownMenuItem
+                onClick={(e) => { e.stopPropagation(); onLogProgress(goal.id); }}
+              >
+                <TrendingUp className="h-4 w-4 mr-2" />
+                Ajouter une progression
+              </DropdownMenuItem>
+            )}
+            {onLinkHabit && (
+              <DropdownMenuItem
+                onClick={(e) => { e.stopPropagation(); onLinkHabit(goal.id); }}
+              >
+                <Link2 className="h-4 w-4 mr-2" />
+                Lier une habitude
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem
               onClick={(e) => {
                 e.stopPropagation();
@@ -148,9 +174,24 @@ export function GoalCard({ goal, onEdit, onDelete, onToggleStatus, onClick }: Go
         </div>
 
         {goal.habits && goal.habits.length > 0 && (
-          <div className="flex items-center gap-1 text-xs text-muted-foreground">
-            <Link2 className="h-3 w-3" />
-            <span>{goal.habits.length} habitude{goal.habits.length > 1 ? "s" : ""}</span>
+          <div className="flex min-w-0 items-center gap-1">
+            <Link2 className="h-3 w-3 shrink-0 text-muted-foreground" />
+            <div className="flex min-w-0 items-center gap-1">
+              {goal.habits.slice(0, 2).map((h) => (
+                <span
+                  key={h.id}
+                  className="max-w-[80px] truncate rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground"
+                  title={h.name}
+                >
+                  {h.name}
+                </span>
+              ))}
+              {goal.habits.length > 2 && (
+                <span className="text-[10px] text-muted-foreground">
+                  +{goal.habits.length - 2}
+                </span>
+              )}
+            </div>
           </div>
         )}
       </div>

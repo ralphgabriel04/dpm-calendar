@@ -25,6 +25,8 @@ interface HabitCardProps {
   };
   completedToday: boolean;
   todayCount: number;
+  /** Last 7 days (oldest→newest) from habit.getHeatmap — real mini heatmap. */
+  last7Days?: { date: string; completed: boolean; count: number }[];
   onToggle: (habitId: string, completed: boolean) => void;
   onEdit: (habitId: string) => void;
   onDelete: (habitId: string) => void;
@@ -34,6 +36,7 @@ export function HabitCard({
   habit,
   completedToday,
   todayCount,
+  last7Days,
   onToggle,
   onEdit,
   onDelete,
@@ -108,6 +111,26 @@ export function HabitCard({
               backgroundColor: habit.color || "hsl(var(--primary))",
             }}
           />
+        </div>
+      )}
+
+      {/* Last 7 days mini heatmap (real, from habit.getHeatmap) */}
+      {last7Days && last7Days.length > 0 && (
+        <div className="hidden sm:flex items-center gap-1" title="7 derniers jours">
+          {last7Days.slice(-7).map((d) => (
+            <span
+              key={d.date}
+              className={cn(
+                "h-4 w-4 rounded-[3px]",
+                d.completed ? "" : "bg-muted"
+              )}
+              style={
+                d.completed
+                  ? { backgroundColor: habit.color || "hsl(var(--primary))" }
+                  : undefined
+              }
+            />
+          ))}
         </div>
       )}
 

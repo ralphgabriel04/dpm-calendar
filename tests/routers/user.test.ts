@@ -241,6 +241,43 @@ describe("userRouter", () => {
         })
       );
     });
+
+    it("persists Wave 7.3 onboarding answers (role, goals, calendars, recurring)", async () => {
+      // Arrange
+      mockDb.userPreferences.upsert.mockResolvedValue({});
+      mockDb.user.update.mockResolvedValue({});
+      mockDb.calendar.findFirst.mockResolvedValue({ isDefault: true });
+
+      const caller = createCaller();
+
+      // Act
+      await caller.completeOnboarding({
+        role: "freelancer",
+        referralSource: "friend",
+        goals: ["focus", "balance"],
+        selectedCalendars: ["cal-a", "cal-b"],
+        recurringTasks: [
+          { id: "meditate", title: "Meditate", emoji: "🧘", duration: 15 },
+        ],
+        language: "en",
+      });
+
+      // Assert
+      expect(mockDb.userPreferences.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          create: expect.objectContaining({
+            role: "freelancer",
+            referralSource: "friend",
+            goals: ["focus", "balance"],
+            selectedCalendars: ["cal-a", "cal-b"],
+            recurringTasks: [
+              { id: "meditate", title: "Meditate", emoji: "🧘", duration: 15 },
+            ],
+            language: "en",
+          }),
+        })
+      );
+    });
   });
 
   describe("updatePreferences", () => {
@@ -315,6 +352,31 @@ describe("userRouter", () => {
             compactMode: true,
             showWeekNumbers: true,
             firstDayOfWeek: 1,
+          }),
+        })
+      );
+    });
+
+    it("updates Wave 7.3 onboarding answers", async () => {
+      // Arrange
+      mockDb.userPreferences.upsert.mockResolvedValue({ role: "manager" });
+
+      const caller = createCaller();
+
+      // Act
+      await caller.updatePreferences({
+        role: "manager",
+        referralSource: "twitter",
+        goals: ["g1"],
+      });
+
+      // Assert
+      expect(mockDb.userPreferences.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          update: expect.objectContaining({
+            role: "manager",
+            referralSource: "twitter",
+            goals: ["g1"],
           }),
         })
       );

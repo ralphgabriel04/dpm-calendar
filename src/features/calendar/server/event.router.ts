@@ -3,6 +3,7 @@ import { createTRPCRouter } from "@/infrastructure/trpc/context";
 import { protectedProcedure } from "@/infrastructure/trpc/procedures";
 import { TRPCError } from "@trpc/server";
 import { expandRecurringEvents, type RecurringEvent } from "@/lib/calendar/recurrence";
+import { rruleWithUntil, instantBefore } from "@/lib/calendar/recurrence-ops";
 
 const eventCreateSchema = z.object({
   calendarId: z.string(),
@@ -180,9 +181,15 @@ export const eventRouter = createTRPCRouter({
 
   // Update event
   update: protectedProcedure
-    .input(eventUpdateSchema)
+    .input(
+      eventUpdateSchema.extend({
+        // Recurring scope (id must be the MASTER event id + occurrenceDate).
+        updateScope: z.enum(["single", "this_and_future", "all"]).optional(),
+        occurrenceDate: z.coerce.date().optional(),
+      })
+    )
     .mutation(async ({ ctx, input }) => {
-      const { id, ...data } = input;
+      const { id, updateScope, occurrenceDate, ...data } = input;
 
       const existing = await ctx.db.event.findFirst({
         where: { id, userId: ctx.session.user.id },
@@ -191,6 +198,64 @@ export const eventRouter = createTRPCRouter({
 
       if (!existing) {
         throw new TRPCError({ code: "NOT_FOUND" });
+      }
+
+      const syncStatus: "SYNCED" | "PENDING_PUSH" =
+        existing.calendar.provider === "LOCAL" ? "SYNCED" : "PENDING_PUSH";
+
+      // Recurring-instance edits: exception (single) or split (this_and_future).
+      // "all" (or a non-recurring event) falls through to the plain master update.
+      if (
+        occurrenceDate &&
+        existing.rrule &&
+        (updateScope === "single" || updateScope === "this_and_future")
+      ) {
+        const startAt = data.startAt ?? occurrenceDate;
+        const endAt =
+          data.endAt ??
+          new Date(occurrenceDate.getTime() + existing.duration * 60_000);
+        const dur = Math.round((endAt.getTime() - startAt.getTime()) / 60_000);
+
+        const newData = {
+          userId: ctx.session.user.id,
+          calendarId: data.calendarId ?? existing.calendarId,
+          title: data.title ?? existing.title,
+          description: data.description ?? existing.description,
+          location: data.location ?? existing.location,
+          startAt,
+          endAt,
+          duration: dur,
+          isAllDay: data.isAllDay ?? existing.isAllDay,
+          timezone: data.timezone ?? existing.timezone,
+          color: data.color ?? existing.color,
+          reminderMinutes: data.reminderMinutes ?? existing.reminderMinutes,
+          provider: existing.calendar.provider,
+          syncStatus,
+        };
+
+        if (updateScope === "single") {
+          // Exclude this occurrence from the master; create a detached event.
+          await ctx.db.event.update({
+            where: { id },
+            data: { excludeDates: { push: occurrenceDate }, syncStatus },
+          });
+          return ctx.db.event.create({
+            data: { ...newData, rrule: null, parentEventId: id },
+          });
+        }
+
+        // this_and_future: truncate the master before this occurrence; start a
+        // new series carrying the recurrence pattern from here.
+        await ctx.db.event.update({
+          where: { id },
+          data: {
+            rrule: rruleWithUntil(existing.rrule, instantBefore(occurrenceDate)),
+            syncStatus,
+          },
+        });
+        return ctx.db.event.create({
+          data: { ...newData, rrule: existing.rrule },
+        });
       }
 
       // Recalculate duration if times changed
@@ -215,12 +280,14 @@ export const eventRouter = createTRPCRouter({
       return event;
     }),
 
-  // Delete event
+  // Delete event (with recurring scope). For a recurring occurrence, `id` is the
+  // MASTER event id and `occurrenceDate` identifies the instance.
   delete: protectedProcedure
     .input(
       z.object({
         id: z.string(),
         deleteType: z.enum(["single", "this_and_future", "all"]).default("single"),
+        occurrenceDate: z.coerce.date().optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -233,14 +300,42 @@ export const eventRouter = createTRPCRouter({
         throw new TRPCError({ code: "NOT_FOUND" });
       }
 
-      // Soft delete by setting status to CANCELLED
+      const syncStatus: "SYNCED" | "PENDING_PUSH" =
+        event.calendar.provider === "LOCAL" ? "SYNCED" : "PENDING_PUSH";
+
+      // Single occurrence of a recurring series → exclude that date.
+      if (input.deleteType === "single" && input.occurrenceDate && event.rrule) {
+        await ctx.db.event.update({
+          where: { id: input.id },
+          data: { excludeDates: { push: input.occurrenceDate }, syncStatus },
+        });
+        return { success: true };
+      }
+
+      // This occurrence and the following → truncate the series here.
+      if (
+        input.deleteType === "this_and_future" &&
+        input.occurrenceDate &&
+        event.rrule
+      ) {
+        await ctx.db.event.update({
+          where: { id: input.id },
+          data: {
+            rrule: rruleWithUntil(event.rrule, instantBefore(input.occurrenceDate)),
+            syncStatus,
+          },
+        });
+        return { success: true };
+      }
+
+      // Whole event / entire series → soft-delete master + detached exceptions.
       await ctx.db.event.update({
         where: { id: input.id },
-        data: {
-          status: "CANCELLED",
-          syncStatus:
-            event.calendar.provider === "LOCAL" ? "SYNCED" : "PENDING_PUSH",
-        },
+        data: { status: "CANCELLED", syncStatus },
+      });
+      await ctx.db.event.updateMany({
+        where: { parentEventId: input.id, userId: ctx.session.user.id },
+        data: { status: "CANCELLED" },
       });
 
       return { success: true };

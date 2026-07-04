@@ -22,11 +22,17 @@ import {
   LayoutDashboard,
   Sunrise,
   CreditCard,
+  LifeBuoy,
   Grid3X3,
   Calendar,
   StickyNote,
   Layers,
   Plug,
+  Plus,
+  Bell,
+  RefreshCw,
+  Sparkles,
+  Users,
 } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
 import { useUIStore } from "@/stores/ui.store";
@@ -100,7 +106,7 @@ const navSections: NavSection[] = [
     id: "automation",
     titleKey: "sections.automation",
     defaultExpanded: false,
-    items: [{ nameKey: "rules", href: "/rules", icon: Shield }],
+    items: [{ label: "Automations", href: "/automations", icon: Shield }],
   },
   {
     id: "insights",
@@ -109,6 +115,17 @@ const navSections: NavSection[] = [
     items: [
       { nameKey: "dashboard", href: "/dashboard", icon: LayoutDashboard },
       { nameKey: "analytics", href: "/analytics", icon: BarChart3 },
+    ],
+  },
+  {
+    id: "workspace",
+    title: "WORKSPACE",
+    defaultExpanded: true,
+    items: [
+      { label: "Assistant planning", href: "/ai-planning", icon: Sparkles },
+      { label: "Collaboration", href: "/collaboration", icon: Users },
+      { label: "Notifications", href: "/notifications", icon: Bell },
+      { label: "Sync Center", href: "/sync", icon: RefreshCw },
     ],
   },
   {
@@ -124,6 +141,7 @@ const navSections: NavSection[] = [
     items: [
       { label: "Plan & Billing", href: "/billing", icon: CreditCard },
       { nameKey: "settings", href: "/settings", icon: Settings },
+      { label: "Ressources & aide", href: "/resources", icon: LifeBuoy },
     ],
   },
 ];
@@ -279,7 +297,7 @@ export function Sidebar() {
   const isMobile = useIsMobile();
 
   // Use UI store for mobile overlay behavior
-  const { sidebarCollapsed: mobileMenuOpen, toggleSidebar: toggleMobileMenu } = useUIStore();
+  const { sidebarCollapsed: mobileMenuOpen, toggleSidebar: toggleMobileMenu, openQuickCreate } = useUIStore();
 
   // Use layout store for desktop collapse state
   const { leftSidebarCollapsed, toggleLeftSidebar } = useLayoutStore();
@@ -374,6 +392,26 @@ export function Sidebar() {
             className="rounded-md p-2 hover:bg-accent lg:hidden"
           >
             <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Global quick-create CTA (routes to the shared CreateModalHost) */}
+        <div className={cn(sidebarCollapsed ? "lg:px-2 lg:py-2" : "px-3 pt-3")}>
+          <button
+            type="button"
+            onClick={() => openQuickCreate("task")}
+            title="Nouvelle tâche"
+            aria-label="Nouvelle tâche"
+            className={cn(
+              "flex items-center justify-center gap-2 rounded-full bg-primary text-primary-foreground",
+              "shadow-sm shadow-primary/25 transition-all hover:bg-primary/90 active:scale-[0.98]",
+              sidebarCollapsed ? "lg:h-10 lg:w-10 lg:mx-auto h-10 w-full" : "h-10 w-full"
+            )}
+          >
+            <Plus className="h-4 w-4" />
+            <span className={cn("text-sm font-medium", sidebarCollapsed && "lg:hidden")}>
+              Nouvelle tâche
+            </span>
           </button>
         </div>
 

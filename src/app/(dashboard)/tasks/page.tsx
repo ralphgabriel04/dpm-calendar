@@ -26,6 +26,7 @@ import { TaskListView, KanbanBoard, TaskModal, TaskCalendarView, TaskDetailModal
 import { EventModal, type EventFormData } from "@/features/calendar/components/events";
 import { Input } from "@/shared/components/ui/Input";
 import { Button } from "@/shared/components/ui/Button";
+import { StateView, EmptyState } from "@/shared/components/feedback";
 import { startOfDay, endOfDay, addDays as addDaysDate } from "date-fns";
 import type { CalendarEvent } from "@/lib/calendar/utils";
 import {
@@ -79,7 +80,12 @@ export default function TasksPage() {
   const [newEventData, setNewEventData] = useState<Partial<EventFormData>>({});
 
   // Fetch tasks
-  const { data: tasksData, refetch: refetchTasks } = trpc.task.list.useQuery({
+  const {
+    data: tasksData,
+    refetch: refetchTasks,
+    isPending: tasksLoading,
+    isError: tasksError,
+  } = trpc.task.list.useQuery({
     status: filters.status.length > 0
       ? filters.status as ("TODO" | "IN_PROGRESS" | "DONE" | "CANCELLED")[]
       : undefined,
@@ -536,20 +542,30 @@ export default function TasksPage() {
 
       {/* Tasks Content */}
       <div className="flex-1 overflow-hidden">
-        {tasks.length === 0 ? (
-          <div className="flex-1 flex items-center justify-center p-8">
-            <div className="text-center text-muted-foreground">
-              <div className="rounded-full bg-muted p-4 mb-4 inline-block">
-                <Plus className="h-8 w-8" />
-              </div>
-              <p className="text-lg font-medium">Aucune tâche</p>
-              <p className="text-sm mt-1">
-                Créez votre première tâche pour commencer
-              </p>
-              <Button onClick={handleCreateTask} className="mt-4">
-                Créer une tâche
-              </Button>
-            </div>
+        {tasksLoading && !tasksData ? (
+          <div className="p-4 md:p-6">
+            <StateView kind="loading" rows={6} className="[&_.skeleton]:h-14" />
+          </div>
+        ) : tasksError ? (
+          <div className="flex h-full items-center justify-center">
+            <StateView kind="error" onRetry={() => refetchTasks()} />
+          </div>
+        ) : tasks.length === 0 ? (
+          <div className="flex h-full items-center justify-center p-8">
+            <EmptyState
+              icon={List}
+              title={
+                filters.search || filters.priority.length > 0 || filters.status.length > 0
+                  ? "Aucune tâche trouvée"
+                  : "Aucune tâche"
+              }
+              description={
+                filters.search || filters.priority.length > 0 || filters.status.length > 0
+                  ? "Essayez d'ajuster votre recherche ou vos filtres."
+                  : "Créez votre première tâche pour commencer."
+              }
+              action={{ label: "Créer une tâche", onClick: handleCreateTask, icon: Plus }}
+            />
           </div>
         ) : viewType === "kanban" ? (
           <KanbanBoard

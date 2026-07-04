@@ -14,13 +14,15 @@ import {
   Plus,
   Search,
   Clock,
-  Sun,
-  Moon,
-  Laptop,
   Zap,
   CalendarPlus,
+  Bell,
+  RefreshCw,
+  Sparkles,
+  Users,
+  LifeBuoy,
 } from "lucide-react";
-import { cn } from "@/shared/lib/utils";
+import { toast } from "sonner";
 import { useUIStore } from "@/stores/ui.store";
 import { parseQuickCapture, formatParsedDate } from "@/shared/lib/nlp-parser";
 import { trpc } from "@/infrastructure/trpc/client";
@@ -43,9 +45,10 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   const router = useRouter();
   const [search, setSearch] = useState("");
   const [isCreating, setIsCreating] = useState(false);
-  const { openEventModal, openTaskModal } = useUIStore();
+  const { openQuickCreate } = useUIStore();
 
   // tRPC mutation for quick task creation
+  const utils = trpc.useUtils();
   const createTaskMutation = trpc.task.create.useMutation();
 
   // Parse the search input for NLP date detection
@@ -66,14 +69,20 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
         dueAt: quickCapture.parsedDate || undefined,
         priority: "MEDIUM",
       });
+      // Refresh every live task view so the capture appears immediately.
+      utils.task.invalidate();
+      utils.dashboard.invalidate();
+      toast.success("Tâche créée");
       onOpenChange(false);
       setSearch("");
     } catch (error) {
-      console.error("Failed to create task:", error);
+      toast.error("Échec de la création", {
+        description: error instanceof Error ? error.message : undefined,
+      });
     } finally {
       setIsCreating(false);
     }
-  }, [quickCapture, createTaskMutation, onOpenChange]);
+  }, [quickCapture, createTaskMutation, utils, onOpenChange]);
 
   const commands: CommandItem[] = [
     // Navigation
@@ -111,10 +120,10 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
     },
     {
       id: "nav-rules",
-      name: "Aller aux Règles",
+      name: "Aller aux Automations",
       icon: Shield,
       shortcut: "G R",
-      action: () => router.push("/rules"),
+      action: () => router.push("/automations"),
       group: "Navigation",
     },
     {
@@ -126,11 +135,53 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
       group: "Navigation",
     },
     {
+      id: "nav-notifications",
+      name: "Aller aux Notifications",
+      icon: Bell,
+      action: () => router.push("/notifications"),
+      group: "Navigation",
+    },
+    {
+      id: "nav-sync",
+      name: "Aller au Centre de synchronisation",
+      icon: RefreshCw,
+      action: () => router.push("/sync"),
+      group: "Navigation",
+    },
+    {
+      id: "nav-ai-planning",
+      name: "Aller à l'assistant de planification",
+      icon: Sparkles,
+      action: () => router.push("/ai-planning"),
+      group: "Navigation",
+    },
+    {
+      id: "nav-collaboration",
+      name: "Aller à la Collaboration",
+      icon: Users,
+      action: () => router.push("/collaboration"),
+      group: "Navigation",
+    },
+    {
       id: "nav-settings",
       name: "Aller aux Paramètres",
       icon: Settings,
       shortcut: "G S",
       action: () => router.push("/settings"),
+      group: "Navigation",
+    },
+    {
+      id: "nav-privacy",
+      name: "Confidentialité & données",
+      icon: Shield,
+      action: () => router.push("/settings/privacy"),
+      group: "Navigation",
+    },
+    {
+      id: "nav-resources",
+      name: "Ressources & aide",
+      icon: LifeBuoy,
+      action: () => router.push("/resources"),
       group: "Navigation",
     },
 
@@ -140,7 +191,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
       name: "Créer un événement",
       icon: Plus,
       shortcut: "N E",
-      action: () => openEventModal("create"),
+      action: () => openQuickCreate("event"),
       group: "Actions",
     },
     {
@@ -148,7 +199,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
       name: "Créer une tâche",
       icon: Plus,
       shortcut: "N T",
-      action: () => openTaskModal(),
+      action: () => openQuickCreate("task"),
       group: "Actions",
     },
     {

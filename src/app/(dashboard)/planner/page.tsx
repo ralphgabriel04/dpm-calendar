@@ -21,6 +21,7 @@ import {
   Pause,
   RotateCcw,
   Timer,
+  Flame,
 } from "lucide-react";
 import { format, addDays, subDays, startOfWeek, startOfMonth, addHours, setHours, setMinutes, addMinutes } from "date-fns";
 import { fr } from "date-fns/locale";
@@ -46,6 +47,7 @@ import { WeekView, DayView, MonthView } from "@/features/calendar/components/cal
 import { EventModal, type EventFormData } from "@/features/calendar/components/events";
 import { TaskModal } from "@/features/tasks/components/tasks/TaskModal";
 import { type TaskFormData } from "@/features/tasks/components/tasks/TaskForm";
+import { StateView } from "@/shared/components/feedback";
 import { useUIStore } from "@/stores/ui.store";
 import type { CalendarEvent } from "@/lib/calendar/utils";
 
@@ -164,9 +166,10 @@ export default function PlannerPage() {
   // Task modal state
   const [taskModalOpen, setTaskModalOpen] = useState(false);
 
-  // Focus timer state
+  // Focus timer state (live UI display; the persisted record is the FocusSession)
   const [focusTimerRunning, setFocusTimerRunning] = useState(false);
   const [focusElapsedSeconds, setFocusElapsedSeconds] = useState(0);
+  const [focusSessionId, setFocusSessionId] = useState<string | null>(null);
 
   const { eventModalOpen, eventModalMode, openEventModal, closeEventModal } = useUIStore();
   const [newEventData, setNewEventData] = useState<Partial<EventFormData>>({});
@@ -237,6 +240,41 @@ export default function PlannerPage() {
       toast.success("Tâche créée");
     },
   });
+
+  // Focus sessions (real persistence via focusSession.*)
+  const utils = trpc.useUtils();
+  const focusStatsQuery = trpc.focusSession.todayStats.useQuery();
+
+  const focusStartMutation = trpc.focusSession.start.useMutation({
+    onSuccess: (session) => {
+      setFocusSessionId(session.id);
+      setFocusTimerRunning(true);
+    },
+    onError: (e) =>
+      toast.error("Impossible de démarrer le focus", { description: e.message }),
+  });
+  const focusPauseMutation = trpc.focusSession.pause.useMutation();
+  const focusResumeMutation = trpc.focusSession.resume.useMutation();
+  const focusStopMutation = trpc.focusSession.stop.useMutation({
+    onSuccess: () => utils.focusSession.todayStats.invalidate(),
+  });
+
+  // End the current focus session (real stop), then reset the live timer.
+  const endFocusSession = useCallback(
+    (completed: boolean) => {
+      if (focusSessionId) {
+        focusStopMutation.mutate({
+          sessionId: focusSessionId,
+          completed,
+          interruptions: 0,
+        });
+      }
+      setFocusSessionId(null);
+      setFocusTimerRunning(false);
+      setFocusElapsedSeconds(0);
+    },
+    [focusSessionId, focusStopMutation]
+  );
 
   // Transform tasks
   const tasks = useMemo(() => {
@@ -413,48 +451,53 @@ export default function PlannerPage() {
     });
   };
 
-  // Task selection for focus mode
+  // Task selection for focus mode — stop any running session before switching.
   const handleSelectTaskForFocus = (task: Task) => {
+    if (focusSessionId) endFocusSession(false);
     setSelectedTask(task);
     setRightPanelOpen(true);
     setFocusElapsedSeconds(0);
     setFocusTimerRunning(false);
   };
 
-  // Toggle focus mode with selected task
+  // Start (or resume) a real focus session for the selected task.
   const handleStartFocus = () => {
     if (!selectedTask) {
       toast.error("Sélectionnez une tâche d'abord");
       return;
     }
     setIsFocusMode(true);
-    setFocusTimerRunning(true);
-    // Set task to IN_PROGRESS
-    updateTaskMutation.mutate({
-      id: selectedTask.id,
-      status: "IN_PROGRESS",
-    });
+    updateTaskMutation.mutate({ id: selectedTask.id, status: "IN_PROGRESS" });
+
+    if (focusSessionId) {
+      // Resume an existing (paused) session.
+      focusResumeMutation.mutate({ sessionId: focusSessionId });
+      setFocusTimerRunning(true);
+    } else {
+      // Start a new session (onSuccess sets the id + starts the live timer).
+      focusStartMutation.mutate({
+        taskId: selectedTask.id,
+        plannedMins: Math.min(480, Math.max(1, selectedTask.plannedDuration ?? 25)),
+        preset: "custom",
+      });
+    }
   };
 
   const handlePauseFocus = () => {
     setFocusTimerRunning(false);
+    if (focusSessionId) focusPauseMutation.mutate({ sessionId: focusSessionId });
   };
 
   const handleResetFocus = () => {
-    setFocusElapsedSeconds(0);
-    setFocusTimerRunning(false);
+    endFocusSession(false);
   };
 
   const handleCompleteFocusTask = () => {
     if (selectedTask) {
-      updateTaskMutation.mutate({
-        id: selectedTask.id,
-        status: "DONE",
-      });
+      updateTaskMutation.mutate({ id: selectedTask.id, status: "DONE" });
+      endFocusSession(true);
       setSelectedTask(null);
       setIsFocusMode(false);
-      setFocusTimerRunning(false);
-      setFocusElapsedSeconds(0);
       toast.success("Tâche terminée !");
     }
   };
@@ -967,7 +1010,11 @@ export default function PlannerPage() {
                             {formatTimer(focusElapsedSeconds)}
                           </div>
                           <p className="text-xs text-muted-foreground mt-1">
-                            {focusTimerRunning ? "En cours..." : "Chronomètre"}
+                            {focusTimerRunning
+                              ? "En cours..."
+                              : focusSessionId
+                                ? "En pause"
+                                : "Chronomètre"}
                           </p>
                         </div>
 
@@ -1012,14 +1059,65 @@ export default function PlannerPage() {
                         </Button>
                       </div>
 
+                      {/* Focus stats today (real — focusSession.todayStats) */}
+                      <div className="rounded-xl border bg-card p-4">
+                        <div className="mb-2 flex items-center justify-between">
+                          <span className="text-sm font-medium">
+                            Focus aujourd&apos;hui
+                          </span>
+                          {focusStatsQuery.data &&
+                            focusStatsQuery.data.streak > 0 && (
+                              <span className="inline-flex items-center gap-1 text-xs text-orange-500">
+                                <Flame className="h-3.5 w-3.5" />
+                                {focusStatsQuery.data.streak} j
+                              </span>
+                            )}
+                        </div>
+                        {focusStatsQuery.isPending ? (
+                          <StateView
+                            kind="loading"
+                            rows={1}
+                            className="[&_.skeleton]:h-10"
+                          />
+                        ) : focusStatsQuery.isError ? (
+                          <StateView
+                            kind="error"
+                            onRetry={() => focusStatsQuery.refetch()}
+                          />
+                        ) : (
+                          <>
+                            <div className="flex items-baseline justify-between">
+                              <span className="text-2xl font-semibold tabular-nums">
+                                {focusStatsQuery.data.totalMins}
+                                <span className="text-sm text-muted-foreground">
+                                  {" "}
+                                  / {focusStatsQuery.data.goalMins} min
+                                </span>
+                              </span>
+                              <span className="text-xs text-muted-foreground tabular-nums">
+                                {focusStatsQuery.data.completedSessions} session(s)
+                              </span>
+                            </div>
+                            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
+                              <div
+                                className="h-full rounded-full bg-primary"
+                                style={{
+                                  width: `${focusStatsQuery.data.progressPct}%`,
+                                }}
+                              />
+                            </div>
+                          </>
+                        )}
+                      </div>
+
                       {/* Deselect button */}
                       <Button
                         variant="ghost"
                         size="sm"
                         onClick={() => {
+                          endFocusSession(false);
                           setSelectedTask(null);
-                          setFocusTimerRunning(false);
-                          setFocusElapsedSeconds(0);
+                          setIsFocusMode(false);
                         }}
                         className="w-full text-muted-foreground"
                       >

@@ -1,1 +1,1 @@
-export { OnboardingFlow } from "./OnboardingFlow";
+export { AuthScreen } from "./AuthScreen";

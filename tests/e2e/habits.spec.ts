@@ -2,53 +2,54 @@ import { test, expect } from "@playwright/test";
 import { login } from "./helpers";
 
 /**
- * Habit completion flow: check a habit for today, assert the streak/indicator
- * updates, then uncheck and assert it reverts.
+ * Wave 3A — Habits.
  *
- * REQUIREMENTS: authenticated session + a database with at least one seeded
- * habit for the user (the page renders habits from tRPC `habit.getTodayStatus`,
- * and the toggle calls `habit.log`). Marked fixme until that seeded data exists
- * (see docs/E2E.md).
+ * Auth-gated (dev "Demo Account" provider + DB); runs in CI against a seeded
+ * test database. The check/uncheck/streak test needs at least one seeded habit
+ * and skips gracefully when none exists. See docs/E2E.md.
  *
- * Selector notes (src/features/habits/components/HabitCard.tsx):
- *   - Each habit is a card; the completion control is the leading round
- *     <button>. When complete it shows a Check icon and turns green.
- *   - The current streak renders as a Flame icon + number when streak > 0.
+ * Selectors (src/features/habits/components/HabitCard.tsx + habits/page.tsx):
+ *   - Each habit is `div.group.rounded-lg`; the leading round <button> toggles
+ *     today's completion (green + Check when complete).
+ *   - The header "Aujourd'hui" StatCard shows "{completed}/{total}".
  */
-test.describe("habits", () => {
-  test.fixme(
-    "checking a habit updates the streak, unchecking reverts it",
-    async ({ page }) => {
-      // requires authenticated demo session + a seeded habit in the DB
-      await login(page);
-      await page.goto("/habits");
-      await expect(
-        page.getByRole("heading", { name: /habitudes/i }),
-      ).toBeVisible();
+test.describe("habits (Wave 3A)", () => {
+  test.beforeEach(async ({ page }) => {
+    await login(page);
+    await page.goto("/habits");
+  });
 
-      // The first habit card. Scope interactions to it.
-      const firstCard = page
-        .locator("div.group")
-        .filter({ has: page.getByRole("button") })
-        .first();
-      await expect(firstCard).toBeVisible();
+  test("lists habits with the header + stat cards", async ({ page }) => {
+    await expect(
+      page.getByRole("heading", { name: /^habitudes$/i }),
+    ).toBeVisible();
+    await expect(page.getByText("Aujourd'hui", { exact: true })).toBeVisible();
+    await expect(page.getByText(/7 derniers jours/i)).toBeVisible();
+  });
 
-      // The leading round button toggles today's completion.
-      const toggle = firstCard.getByRole("button").first();
+  test("opening 'Nouvelle habitude' shows the create modal", async ({ page }) => {
+    await page.getByRole("button", { name: /nouvelle habitude/i }).first().click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+  });
 
-      // Read the "completed today" stat from the header card before toggling.
-      const completedStat = page
-        .getByText(/complétées aujourd'hui/i)
-        .locator("xpath=preceding-sibling::p[1]");
-      const before = (await completedStat.textContent())?.trim() ?? "";
+  test("checking a habit updates today's count, unchecking reverts it", async ({
+    page,
+  }) => {
+    const cards = page.locator("div.group.rounded-lg");
+    const count = await cards.count();
+    test.skip(count === 0, "no seeded habit for this user");
 
-      // Check it.
-      await toggle.click();
-      await expect(completedStat).not.toHaveText(before);
+    // "Aujourd'hui" StatCard: value <p> is the sibling before the label <p>.
+    const stat = page
+      .getByText("Aujourd'hui", { exact: true })
+      .locator("xpath=preceding-sibling::p[1]");
+    const before = (await stat.textContent())?.trim() ?? "";
 
-      // Uncheck it — the count should revert to the original value.
-      await toggle.click();
-      await expect(completedStat).toHaveText(before);
-    },
-  );
+    const toggle = cards.first().getByRole("button").first();
+    await toggle.click();
+    await expect(stat).not.toHaveText(before);
+
+    await toggle.click();
+    await expect(stat).toHaveText(before);
+  });
 });

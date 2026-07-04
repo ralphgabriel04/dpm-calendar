@@ -6,6 +6,7 @@ import { EisenhowerMatrix } from "@/features/tasks/components/tasks/EisenhowerMa
 import { Button } from "@/shared/components/ui/Button";
 import { Modal } from "@/shared/components/ui/Modal";
 import { TaskForm, TaskFormData } from "@/features/tasks/components/tasks/TaskForm";
+import { StateView, EmptyState } from "@/shared/components/feedback";
 import { Plus, Grid3X3, Info } from "lucide-react";
 import {
   Tooltip,
@@ -46,7 +47,12 @@ export default function MatrixPage() {
   const utils = trpc.useUtils();
 
   // Fetch all active tasks
-  const { data: tasks, isLoading } = trpc.task.list.useQuery({
+  const {
+    data: tasks,
+    isLoading,
+    isError,
+    refetch,
+  } = trpc.task.list.useQuery({
     status: ["TODO", "IN_PROGRESS"],
   });
 
@@ -171,6 +177,27 @@ export default function MatrixPage() {
         {/* Matrix */}
         {isLoading ? (
           <MatrixSkeleton />
+        ) : isError ? (
+          <StateView
+            kind="error"
+            error={{
+              title: "Impossible de charger la matrice",
+              description:
+                "Une erreur est survenue lors du chargement de vos tâches.",
+            }}
+            onRetry={() => refetch()}
+          />
+        ) : transformedTasks.length === 0 ? (
+          <EmptyState
+            icon={Grid3X3}
+            title="Aucune tâche à prioriser"
+            description="Créez une tâche pour la voir se placer automatiquement dans un quadrant selon son urgence et son importance."
+            action={{
+              label: "Nouvelle tâche",
+              onClick: () => setIsCreateOpen(true),
+              icon: Plus,
+            }}
+          />
         ) : (
           <EisenhowerMatrix
             tasks={transformedTasks}

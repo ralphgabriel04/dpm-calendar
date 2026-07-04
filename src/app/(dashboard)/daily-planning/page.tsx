@@ -1,22 +1,23 @@
 "use client";
 
 import { useState, useMemo } from "react";
+import { useRouter } from "next/navigation";
 import { format, addDays } from "date-fns";
 import { fr } from "date-fns/locale";
 import { toast } from "sonner";
 import {
   Plus,
   ChevronLeft,
+  ChevronUp,
+  ChevronDown,
   Clock,
   Calendar as CalendarIcon,
   CheckCircle2,
   Circle,
-  Grip,
   Github,
   Check,
   AlertTriangle,
   Play,
-  Sparkles,
 } from "lucide-react";
 import { trpc } from "@/infrastructure/trpc/client";
 import { cn } from "@/shared/lib/utils";
@@ -294,10 +295,12 @@ function WorkloadBar({ plannedMinutes, maxMinutes = 480 }: { plannedMinutes: num
 }
 
 export default function DailyPlanningPage() {
+  const router = useRouter();
   const [currentStep, setCurrentStep] = useState(0);
   const [tasks, setTasks] = useState<PlanningTask[]>([]);
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [obstacles, setObstacles] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
   const tomorrow = addDays(new Date(), 1);
 
   // Fetch existing tasks
@@ -316,9 +319,12 @@ export default function DailyPlanningPage() {
     endDate: tomorrowEnd,
   });
 
-  // Mutations
+  // Mutations (real persistence)
   const createTaskMutation = trpc.task.create.useMutation();
   const updateTaskMutation = trpc.task.update.useMutation();
+  const reorderMutation = trpc.task.reorder.useMutation();
+  const scheduleMutation = trpc.task.scheduleTask.useMutation();
+  const journalMutation = trpc.journal.upsert.useMutation();
 
   // Transform events for calendar
   const events: CalendarEvent[] = useMemo(() => {
@@ -361,6 +367,29 @@ export default function DailyPlanningPage() {
     setTasks(tasks.map((t) => (t.id === taskId ? { ...t, plannedDuration: duration } : t)));
   };
 
+  // Prioritize — move a task up/down (its array order = priority order, saved via task.reorder)
+  const moveTask = (index: number, dir: -1 | 1) => {
+    const next = [...tasks];
+    const target = index + dir;
+    if (target < 0 || target >= next.length) return;
+    [next[index], next[target]] = [next[target], next[index]];
+    setTasks(next);
+  };
+
+  // Schedule — assign a start time on tomorrow (persisted via task.scheduleTask on save)
+  const handleSetScheduleTime = (taskId: string, timeStr: string) => {
+    setTasks(
+      tasks.map((t) => {
+        if (t.id !== taskId) return t;
+        if (!timeStr) return { ...t, scheduledTime: undefined };
+        const [h, m] = timeStr.split(":").map(Number);
+        const when = new Date(tomorrow);
+        when.setHours(h ?? 9, m ?? 0, 0, 0);
+        return { ...t, scheduledTime: when };
+      })
+    );
+  };
+
   // Go to next step
   const handleNext = () => {
     if (currentStep < STEPS.length - 1) {
@@ -375,24 +404,66 @@ export default function DailyPlanningPage() {
     }
   };
 
-  // Complete planning
+  // Complete planning — real end-to-end persistence:
+  //   create tasks → task.reorder (priority order) → task.scheduleTask (timed)
+  //   → journal.upsert (reflection).
   const handleDone = async () => {
-    // Save all new tasks
-    for (const task of tasks.filter((t) => t.isNew)) {
-      try {
-        await createTaskMutation.mutateAsync({
-          title: task.title,
-          plannedDuration: task.plannedDuration,
-          priority: task.priority,
-          dueAt: tomorrow,
-        });
-      } catch {
-        toast.error(`Échec de création de la tâche : ${task.title}`);
+    setIsSaving(true);
+    try {
+      // 1. Create new tasks; map local (temp) id -> real id, preserving order.
+      const idMap = new Map<string, string>();
+      for (const task of tasks) {
+        if (task.isNew) {
+          const created = await createTaskMutation.mutateAsync({
+            title: task.title,
+            plannedDuration: task.plannedDuration,
+            priority: task.priority,
+            dueAt: tomorrow,
+          });
+          idMap.set(task.id, created.id);
+        } else {
+          idMap.set(task.id, task.id);
+        }
       }
-    }
 
-    toast.success("Plan quotidien sauvegardé !");
-    window.location.href = "/planner";
+      // 2. Persist the priority order (top of the list = position 0).
+      for (let i = 0; i < tasks.length; i++) {
+        const realId = idMap.get(tasks[i].id);
+        if (realId) {
+          await reorderMutation.mutateAsync({ taskId: realId, newPosition: i });
+        }
+      }
+
+      // 3. Schedule the tasks that were given a time.
+      for (const task of tasks) {
+        if (!task.scheduledTime) continue;
+        const realId = idMap.get(task.id);
+        if (!realId) continue;
+        const startAt = task.scheduledTime;
+        const endAt = new Date(
+          startAt.getTime() + (task.plannedDuration || 30) * 60_000
+        );
+        await scheduleMutation.mutateAsync({ taskId: realId, startAt, endAt });
+      }
+
+      // 4. Save the reflection (obstacles) as a journal entry for tomorrow.
+      if (obstacles.trim()) {
+        await journalMutation.mutateAsync({
+          date: tomorrow,
+          content: obstacles.trim(),
+          prompt: "Obstacles à surmonter",
+        });
+      }
+
+      toast.success("Plan quotidien sauvegardé !");
+      router.push("/planner");
+    } catch (e) {
+      toast.error("Échec de la sauvegarde du plan", {
+        description: e instanceof Error ? e.message : undefined,
+      });
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   // Render current step content
@@ -524,19 +595,35 @@ export default function DailyPlanningPage() {
               </p>
 
               <div className="space-y-2 mb-6">
-                <Button variant="outline" className="w-full justify-start gap-2">
+                <Button
+                  variant="outline"
+                  className="w-full justify-start gap-2"
+                  onClick={() => router.push("/integrations")}
+                >
                   <Github className="h-4 w-4" />
                   Ajouter depuis GitHub
                 </Button>
-                <Button variant="outline" className="w-full justify-start gap-2">
+                <Button
+                  variant="outline"
+                  className="w-full justify-start gap-2"
+                  onClick={() => router.push("/integrations")}
+                >
                   <CheckCircle2 className="h-4 w-4 text-blue-500" />
                   Ajouter depuis Google Tasks
                 </Button>
-                <Button variant="outline" className="w-full justify-start gap-2">
+                <Button
+                  variant="outline"
+                  className="w-full justify-start gap-2"
+                  onClick={() => router.push("/integrations")}
+                >
                   <span className="font-bold">N</span>
                   Ajouter depuis Notion
                 </Button>
-                <Button variant="outline" className="w-full justify-start gap-2">
+                <Button
+                  variant="outline"
+                  className="w-full justify-start gap-2"
+                  onClick={() => router.push("/integrations")}
+                >
                   <CalendarIcon className="h-4 w-4 text-blue-600" />
                   Ajouter depuis Outlook
                 </Button>
@@ -608,10 +695,27 @@ export default function DailyPlanningPage() {
                 {tasks.map((task, index) => (
                   <div
                     key={task.id}
-                    className="flex items-center gap-2 p-3 bg-card border rounded-lg hover:shadow-sm cursor-grab"
+                    className="flex items-center gap-2 p-3 bg-card border rounded-lg hover:shadow-sm"
                   >
-                    <Grip className="h-4 w-4 text-muted-foreground" />
-                    <span className="w-6 h-6 rounded-full bg-muted flex items-center justify-center text-xs font-medium">
+                    <div className="flex flex-col">
+                      <button
+                        onClick={() => moveTask(index, -1)}
+                        disabled={index === 0}
+                        className="text-muted-foreground hover:text-foreground disabled:opacity-30"
+                        aria-label="Monter"
+                      >
+                        <ChevronUp className="h-4 w-4" />
+                      </button>
+                      <button
+                        onClick={() => moveTask(index, 1)}
+                        disabled={index === tasks.length - 1}
+                        className="text-muted-foreground hover:text-foreground disabled:opacity-30"
+                        aria-label="Descendre"
+                      >
+                        <ChevronDown className="h-4 w-4" />
+                      </button>
+                    </div>
+                    <span className="w-6 h-6 rounded-full bg-muted flex items-center justify-center text-xs font-medium tabular-nums">
                       {index + 1}
                     </span>
                     <span className="flex-1 font-medium text-sm">{task.title}</span>
@@ -624,6 +728,11 @@ export default function DailyPlanningPage() {
                     )}
                   </div>
                 ))}
+                {tasks.length === 0 && (
+                  <p className="text-muted-foreground text-center py-8">
+                    Aucune tâche à prioriser. Revenez ajouter des tâches.
+                  </p>
+                )}
               </div>
             </div>
           </div>
@@ -643,12 +752,24 @@ export default function DailyPlanningPage() {
                 {tasks.map((task) => (
                   <div
                     key={task.id}
-                    className="flex items-center gap-2 p-2 bg-card border rounded-lg text-sm cursor-grab"
+                    className="flex items-center gap-2 p-2 bg-card border rounded-lg text-sm"
                   >
-                    <Grip className="h-3 w-3 text-muted-foreground" />
+                    <Clock className="h-3.5 w-3.5 text-muted-foreground" />
                     <span className="flex-1 truncate">{task.title}</span>
+                    <input
+                      type="time"
+                      value={task.scheduledTime ? format(task.scheduledTime, "HH:mm") : ""}
+                      onChange={(e) => handleSetScheduleTime(task.id, e.target.value)}
+                      className="rounded-md border bg-background px-1.5 py-0.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      aria-label={`Heure pour ${task.title}`}
+                    />
                   </div>
                 ))}
+                {tasks.length === 0 && (
+                  <p className="text-muted-foreground text-sm text-center py-4">
+                    Aucune tâche à planifier.
+                  </p>
+                )}
               </div>
 
               <Button onClick={handleNext} className="w-full" size="lg">
@@ -707,14 +828,12 @@ export default function DailyPlanningPage() {
 
               {/* Action buttons */}
               <div className="flex items-center gap-2 mt-6">
-                <Button variant="outline" onClick={handleBack}>
+                <Button variant="outline" onClick={handleBack} disabled={isSaving}>
                   <ChevronLeft className="h-4 w-4" />
                 </Button>
-                <Button variant="outline" className="gap-2">
-                  Publier
-                  <Sparkles className="h-4 w-4 text-purple-500" />
+                <Button onClick={handleDone} disabled={isSaving}>
+                  {isSaving ? "Enregistrement…" : "Terminé"}
                 </Button>
-                <Button onClick={handleDone}>Terminé</Button>
               </div>
             </div>
 

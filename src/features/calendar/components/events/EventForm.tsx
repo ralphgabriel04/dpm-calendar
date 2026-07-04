@@ -34,6 +34,7 @@ interface EventFormProps {
   calendars: Array<{ id: string; name: string; color: string }>;
   onSubmit: (data: EventFormData) => void;
   onCancel: () => void;
+  onDelete?: () => void;
   isLoading?: boolean;
   mode?: "create" | "edit";
 }
@@ -145,9 +146,11 @@ export function EventForm({
   calendars,
   onSubmit,
   onCancel,
+  onDelete,
   isLoading,
   mode = "create",
 }: EventFormProps) {
+  const [confirmDelete, setConfirmDelete] = useState(false);
   // Use state to handle hydration - initialize with null and set after mount
   const [mounted, setMounted] = useState(false);
   const [formData, setFormData] = useState<EventFormData | null>(null);
@@ -514,13 +517,48 @@ export function EventForm({
       )}
 
       {/* Actions */}
-      <div className="flex justify-end gap-2 pt-4 border-t">
-        <Button type="button" variant="outline" onClick={onCancel}>
-          Annuler
-        </Button>
-        <Button type="submit" disabled={isLoading || !formData.title}>
-          {isLoading ? "..." : mode === "create" ? "Creer" : "Enregistrer"}
-        </Button>
+      <div className="flex items-center justify-between gap-2 pt-4 border-t">
+        {/* Delete (edit mode) — two-step confirm, no accidental destructive click */}
+        {mode === "edit" && onDelete ? (
+          confirmDelete ? (
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={isLoading}
+                onClick={onDelete}
+              >
+                Confirmer
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setConfirmDelete(false)}
+              >
+                Non
+              </Button>
+            </div>
+          ) : (
+            <Button
+              type="button"
+              variant="ghost"
+              className="text-destructive hover:bg-destructive/10"
+              onClick={() => setConfirmDelete(true)}
+            >
+              Supprimer
+            </Button>
+          )
+        ) : (
+          <span />
+        )}
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="outline" onClick={onCancel}>
+            Annuler
+          </Button>
+          <Button type="submit" disabled={isLoading || !formData.title}>
+            {isLoading ? "..." : mode === "create" ? "Creer" : "Enregistrer"}
+          </Button>
+        </div>
       </div>
     </form>
   );

@@ -6,6 +6,7 @@ import { ResizableLayout } from "./ResizableLayout";
 import { Sidebar, SidebarTrigger } from "./Sidebar";
 import { MobileNav } from "./MobileNav";
 import { LazyRightSidebar } from "./LazyRightSidebar";
+import { CreateModalHost } from "./CreateModalHost";
 import { SyncStatus, useAutoSync } from "@/features/sync";
 
 interface DashboardClientProps {
@@ -56,6 +57,9 @@ export function DashboardClient({ children }: DashboardClientProps) {
 
         {/* Mobile bottom navigation */}
         <MobileNav />
+
+        {/* Global creation surface (⌘K / FAB / sidebar +) */}
+        <CreateModalHost />
       </div>
     );
   }
@@ -72,6 +76,9 @@ export function DashboardClient({ children }: DashboardClientProps) {
         }
         rightPanel={<LazyRightSidebar />}
       />
+
+      {/* Global creation surface (⌘K / sidebar +) */}
+      <CreateModalHost />
     </div>
   );
 }

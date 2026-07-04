@@ -9,6 +9,7 @@ interface EventModalProps {
   initialData?: Partial<EventFormData>;
   calendars: Array<{ id: string; name: string; color: string }>;
   onSubmit: (data: EventFormData) => void;
+  onDelete?: () => void;
   isLoading?: boolean;
   mode?: "create" | "edit";
 }
@@ -19,6 +20,7 @@ export function EventModal({
   initialData,
   calendars,
   onSubmit,
+  onDelete,
   isLoading,
   mode = "create",
 }: EventModalProps) {
@@ -39,6 +41,7 @@ export function EventModal({
         calendars={calendars}
         onSubmit={handleSubmit}
         onCancel={() => onOpenChange(false)}
+        onDelete={onDelete}
         isLoading={isLoading}
         mode={mode}
       />

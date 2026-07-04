@@ -1,55 +1,97 @@
 "use client";
 
-import { ListTodo } from "lucide-react";
+import { ListTodo, Plus } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
 import { DraggableTaskMini } from "./DraggableTaskMini";
 import { trpc } from "@/infrastructure/trpc/client";
+import { useUIStore } from "@/stores/ui.store";
+import { StateView, EmptyState } from "@/shared/components/feedback";
 
 interface UnscheduledTasksSidebarProps {
   className?: string;
   isCollapsed?: boolean;
 }
 
+/**
+ * Unscheduled tasks panel (Wave 4.2). Real data via `task.getUnscheduled`;
+ * each row is a `DraggableTaskMini` (drag source, ready for Wave 4.4 scheduling).
+ * "Nouvelle tâche" routes to the global CreateModalHost. No mock, no localStorage.
+ */
 export function UnscheduledTasksSidebar({
   className,
   isCollapsed = false,
 }: UnscheduledTasksSidebarProps) {
-  const { data: tasks, isLoading } = trpc.task.getUnscheduled.useQuery();
+  const openQuickCreate = useUIStore((s) => s.openQuickCreate);
+  const { data: tasks, isPending, isError, refetch } =
+    trpc.task.getUnscheduled.useQuery();
+
+  const count = tasks?.length ?? 0;
 
   if (isCollapsed) {
     return (
       <div
         className={cn(
-          "border-l bg-card flex flex-col items-center py-4",
+          "flex flex-col items-center gap-2 border-l bg-card py-4",
           className
         )}
-      />
+      >
+        <div className="relative text-muted-foreground" title="Tâches à planifier">
+          <ListTodo className="h-4 w-4" />
+          {count > 0 && (
+            <span className="absolute -right-2 -top-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[9px] font-medium text-primary-foreground tabular-nums">
+              {count}
+            </span>
+          )}
+        </div>
+      </div>
     );
   }
 
   return (
     <div className={cn("border-l bg-card flex flex-col", className)}>
       {/* Header */}
-      <div className="flex items-center gap-2 p-3 border-b">
-        <ListTodo className="h-4 w-4 text-muted-foreground" />
-        <h3 className="font-semibold text-sm">Tâches à planifier</h3>
+      <div className="flex items-center justify-between gap-2 p-3 border-b">
+        <div className="flex items-center gap-2">
+          <ListTodo className="h-4 w-4 text-muted-foreground" />
+          <h3 className="font-semibold text-sm">Tâches à planifier</h3>
+        </div>
+        <button
+          onClick={() => openQuickCreate("task")}
+          className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+          aria-label="Nouvelle tâche"
+          title="Nouvelle tâche"
+        >
+          <Plus className="h-4 w-4" />
+        </button>
       </div>
 
-      {/* Task count */}
-      <div className="px-3 py-2 text-xs text-muted-foreground border-b">
-        {tasks?.length || 0} tâche{(tasks?.length || 0) > 1 ? "s" : ""} non
-        planifiée{(tasks?.length || 0) > 1 ? "s" : ""}
-      </div>
+      {/* Count */}
+      {!isPending && !isError && (
+        <div className="px-3 py-2 text-xs text-muted-foreground border-b">
+          {count} tâche{count > 1 ? "s" : ""} non planifiée{count > 1 ? "s" : ""}
+        </div>
+      )}
 
-      {/* Task list */}
+      {/* List with loading / empty / error */}
       <div className="flex-1 overflow-auto p-3">
-        {isLoading ? (
-          <div className="flex items-center justify-center h-20 text-muted-foreground text-sm">
-            Chargement...
-          </div>
-        ) : tasks && tasks.length > 0 ? (
+        {isPending ? (
+          <StateView kind="loading" rows={4} />
+        ) : isError ? (
+          <StateView kind="error" onRetry={() => refetch()} />
+        ) : count === 0 ? (
+          <EmptyState
+            icon={ListTodo}
+            title="Aucune tâche à planifier"
+            description="Toutes vos tâches sont planifiées, ou créez-en une nouvelle."
+            action={{
+              label: "Nouvelle tâche",
+              onClick: () => openQuickCreate("task"),
+              icon: Plus,
+            }}
+          />
+        ) : (
           <div className="space-y-2">
-            {tasks.map((task) => (
+            {tasks!.map((task) => (
               <DraggableTaskMini
                 key={task.id}
                 task={{
@@ -63,23 +105,17 @@ export function UnscheduledTasksSidebar({
               />
             ))}
           </div>
-        ) : (
-          <div className="flex flex-col items-center justify-center h-32 text-center text-muted-foreground">
-            <ListTodo className="h-8 w-8 mb-2 opacity-50" />
-            <p className="text-sm">Aucune tâche à planifier</p>
-            <p className="text-xs mt-1">
-              Glissez des tâches ici depuis la page Tâches
-            </p>
-          </div>
         )}
       </div>
 
       {/* Help text */}
-      <div className="p-3 border-t bg-muted/30">
-        <p className="text-xs text-muted-foreground text-center">
-          Glissez une tâche sur le calendrier pour la planifier
-        </p>
-      </div>
+      {!isError && (
+        <div className="p-3 border-t bg-muted/30">
+          <p className="text-xs text-muted-foreground text-center">
+            Glissez une tâche sur le calendrier pour la planifier
+          </p>
+        </div>
+      )}
     </div>
   );
 }
