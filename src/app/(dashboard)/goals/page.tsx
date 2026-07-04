@@ -1,14 +1,16 @@
 "use client";
 
 import { useState, useMemo } from "react";
-import { Plus, Search, X, Target, TrendingUp, CheckCircle2, Filter } from "lucide-react";
+import { Plus, Search, X, Target, TrendingUp, CheckCircle2, Filter, Link2, Check } from "lucide-react";
+import { toast } from "sonner";
 import { trpc } from "@/infrastructure/trpc/client";
-import { cn } from "@/shared/lib/utils";
 
 // Components
 import { GoalCard, GoalModal, type GoalFormData } from "@/features/goals/components";
 import { Input } from "@/shared/components/ui/Input";
 import { Button } from "@/shared/components/ui/Button";
+import { Modal } from "@/shared/components/ui/Modal";
+import { StateView, EmptyState } from "@/shared/components/feedback";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -24,17 +26,22 @@ export default function GoalsPage() {
   const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingGoalId, setEditingGoalId] = useState<string | null>(null);
+  const [progressGoalId, setProgressGoalId] = useState<string | null>(null);
+  const [progressValue, setProgressValue] = useState("");
+  const [linkGoalId, setLinkGoalId] = useState<string | null>(null);
 
-  // Fetch goals
-  const { data: goalsData, refetch: refetchGoals } = trpc.goal.list.useQuery({
-    status: statusFilter === "ALL" ? undefined : statusFilter as "ACTIVE" | "COMPLETED" | "PAUSED",
+  const utils = trpc.useUtils();
+
+  // Goals (real: includes linked habits + progressLogs)
+  const goalsQuery = trpc.goal.list.useQuery({
+    status: statusFilter === "ALL" ? undefined : (statusFilter as "ACTIVE" | "COMPLETED" | "PAUSED"),
     category: categoryFilter ?? undefined,
   });
+  const goalsData = useMemo(() => goalsQuery.data ?? [], [goalsQuery.data]);
 
-  // Fetch categories
   const { data: categories } = trpc.goal.getCategories.useQuery();
+  const { data: habitsForLink } = trpc.habit.list.useQuery({});
 
-  // Get a specific goal for editing
   const { data: editingGoal } = trpc.goal.get.useQuery(
     { id: editingGoalId! },
     { enabled: !!editingGoalId }
@@ -43,46 +50,59 @@ export default function GoalsPage() {
   // Mutations
   const createGoalMutation = trpc.goal.create.useMutation({
     onSuccess: () => {
-      refetchGoals();
+      utils.goal.invalidate();
       setModalOpen(false);
     },
+    onError: (e) => toast.error("Échec de la création", { description: e.message }),
   });
-
   const updateGoalMutation = trpc.goal.update.useMutation({
     onSuccess: () => {
-      refetchGoals();
+      utils.goal.invalidate();
       setModalOpen(false);
       setEditingGoalId(null);
     },
+    onError: (e) => toast.error("Échec de la mise à jour", { description: e.message }),
   });
-
   const deleteGoalMutation = trpc.goal.delete.useMutation({
     onSuccess: () => {
-      refetchGoals();
+      utils.goal.invalidate();
       setModalOpen(false);
       setEditingGoalId(null);
     },
   });
+  const logProgressMutation = trpc.goal.logProgress.useMutation({
+    onSuccess: () => {
+      utils.goal.invalidate();
+      toast.success("Progression enregistrée");
+      setProgressGoalId(null);
+      setProgressValue("");
+    },
+    onError: (e) => toast.error("Échec de l'enregistrement", { description: e.message }),
+  });
+  const linkHabitMutation = trpc.goal.linkHabit.useMutation({
+    onSuccess: () => {
+      utils.goal.invalidate();
+      utils.habit.invalidate(); // habit.goalId changed
+      toast.success("Habitude liée");
+    },
+    onError: (e) => toast.error("Échec de la liaison", { description: e.message }),
+  });
 
-  // Filter goals
+  // Search filter (status/category are server-side)
   const goals = useMemo(() => {
-    if (!goalsData) return [];
-    return goalsData.filter((goal) => {
-      if (search && !goal.title.toLowerCase().includes(search.toLowerCase())) {
-        return false;
-      }
-      return true;
-    });
+    if (!search) return goalsData;
+    const q = search.toLowerCase();
+    return goalsData.filter((g) => g.title.toLowerCase().includes(q));
   }, [goalsData, search]);
 
-  // Stats
+  // Stats (real)
   const stats = useMemo(() => {
-    if (!goalsData) return { total: 0, active: 0, completed: 0, avgProgress: 0 };
     const active = goalsData.filter((g) => g.status === "ACTIVE").length;
     const completed = goalsData.filter((g) => g.status === "COMPLETED").length;
-    const totalProgress = goalsData.reduce((sum, g) => {
-      return sum + Math.min((g.currentValue / g.targetValue) * 100, 100);
-    }, 0);
+    const totalProgress = goalsData.reduce(
+      (sum, g) => sum + Math.min((g.currentValue / g.targetValue) * 100, 100),
+      0
+    );
     return {
       total: goalsData.length,
       active,
@@ -96,37 +116,32 @@ export default function GoalsPage() {
     setEditingGoalId(null);
     setModalOpen(true);
   };
-
   const handleEditGoal = (goalId: string) => {
     setEditingGoalId(goalId);
     setModalOpen(true);
   };
-
   const handleToggleStatus = (goalId: string, status: string) => {
     updateGoalMutation.mutate({
       id: goalId,
       status: status as "ACTIVE" | "PAUSED" | "COMPLETED" | "ABANDONED",
     });
   };
-
   const handleSubmitGoal = (data: GoalFormData) => {
     if (editingGoalId) {
-      updateGoalMutation.mutate({
-        id: editingGoalId,
-        ...data,
-      });
+      updateGoalMutation.mutate({ id: editingGoalId, ...data });
     } else {
       createGoalMutation.mutate(data);
     }
   };
-
   const handleDeleteGoal = () => {
-    if (editingGoalId) {
-      deleteGoalMutation.mutate({ id: editingGoalId });
-    }
+    if (editingGoalId) deleteGoalMutation.mutate({ id: editingGoalId });
+  };
+  const handleSaveProgress = () => {
+    const value = Number(progressValue);
+    if (!progressGoalId || Number.isNaN(value)) return;
+    logProgressMutation.mutate({ goalId: progressGoalId, date: new Date(), value });
   };
 
-  // Get initial data for editing
   const initialFormData = useMemo(() => {
     if (!editingGoal) return undefined;
     return {
@@ -148,14 +163,16 @@ export default function GoalsPage() {
     { value: "PAUSED", label: "En pause" },
   ];
 
+  // Goal currently targeted by the link dialog (for already-linked detection).
+  const linkGoal = goalsData.find((g) => g.id === linkGoalId);
+  const linkedHabitIds = new Set((linkGoal?.habits ?? []).map((h) => h.id));
+
   return (
     <div className="flex h-full flex-col">
       {/* Header */}
       <header className="flex items-center justify-between border-b bg-card px-4 py-3">
         <div className="flex items-center gap-4">
           <h1 className="text-lg font-semibold">Objectifs</h1>
-
-          {/* Search */}
           <div className="relative hidden md:block">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
@@ -168,6 +185,7 @@ export default function GoalsPage() {
               <button
                 onClick={() => setSearch("")}
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                aria-label="Effacer la recherche"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -176,7 +194,6 @@ export default function GoalsPage() {
         </div>
 
         <div className="flex items-center gap-2">
-          {/* Status filter */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="outline" size="sm" className="gap-1">
@@ -198,7 +215,6 @@ export default function GoalsPage() {
             </DropdownMenuContent>
           </DropdownMenu>
 
-          {/* Category filter */}
           {categories && categories.length > 0 && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -207,14 +223,9 @@ export default function GoalsPage() {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem onClick={() => setCategoryFilter(null)}>
-                  Toutes
-                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setCategoryFilter(null)}>Toutes</DropdownMenuItem>
                 {categories.map((category) => (
-                  <DropdownMenuItem
-                    key={category}
-                    onClick={() => setCategoryFilter(category)}
-                  >
+                  <DropdownMenuItem key={category} onClick={() => setCategoryFilter(category)}>
                     {category}
                   </DropdownMenuItem>
                 ))}
@@ -230,90 +241,58 @@ export default function GoalsPage() {
       </header>
 
       {/* Content */}
-      <div className="flex-1 overflow-auto p-4">
-        {/* Stats cards */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
-          <div className="rounded-lg border bg-card p-4">
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-100 text-blue-600">
-                <Target className="h-5 w-5" />
-              </div>
-              <div>
-                <p className="text-2xl font-bold">{stats.total}</p>
-                <p className="text-sm text-muted-foreground">Objectifs</p>
-              </div>
-            </div>
+      <div className="flex-1 overflow-auto p-4 md:p-6">
+        <div className="mx-auto max-w-6xl space-y-6">
+          {/* Stat cards (real) */}
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <StatCard icon={Target} tone="text-blue-500 bg-blue-500/10" value={`${stats.total}`} label="Objectifs" />
+            <StatCard icon={TrendingUp} tone="text-orange-500 bg-orange-500/10" value={`${stats.active}`} label="En cours" />
+            <StatCard icon={CheckCircle2} tone="text-green-500 bg-green-500/10" value={`${stats.completed}`} label="Complétés" />
+            <StatCard icon={TrendingUp} tone="text-primary bg-primary/10" value={`${stats.avgProgress}%`} label="Progression moy." />
           </div>
 
-          <div className="rounded-lg border bg-card p-4">
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-orange-100 text-orange-600">
-                <TrendingUp className="h-5 w-5" />
-              </div>
-              <div>
-                <p className="text-2xl font-bold">{stats.active}</p>
-                <p className="text-sm text-muted-foreground">En cours</p>
-              </div>
+          {/* Goals grid with loading / empty / error */}
+          {goalsQuery.isPending ? (
+            <StateView kind="loading" rows={3} className="[&_.skeleton]:h-32" />
+          ) : goalsQuery.isError ? (
+            <StateView kind="error" onRetry={() => goalsQuery.refetch()} />
+          ) : goals.length === 0 ? (
+            <EmptyState
+              icon={Target}
+              title={search ? "Aucun objectif trouvé" : "Aucun objectif"}
+              description={
+                search
+                  ? "Essayez un autre terme de recherche."
+                  : "Créez votre premier objectif SMART pour suivre votre progression."
+              }
+              action={
+                search ? undefined : { label: "Créer un objectif", onClick: handleCreateGoal, icon: Plus }
+              }
+            />
+          ) : (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {goals.map((goal) => (
+                <GoalCard
+                  key={goal.id}
+                  goal={{
+                    ...goal,
+                    startDate: goal.startDate ? new Date(goal.startDate) : null,
+                    endDate: goal.endDate ? new Date(goal.endDate) : null,
+                  }}
+                  onEdit={handleEditGoal}
+                  onDelete={(id) => deleteGoalMutation.mutate({ id })}
+                  onToggleStatus={handleToggleStatus}
+                  onLogProgress={(id) => {
+                    setProgressGoalId(id);
+                    setProgressValue("");
+                  }}
+                  onLinkHabit={(id) => setLinkGoalId(id)}
+                  onClick={handleEditGoal}
+                />
+              ))}
             </div>
-          </div>
-
-          <div className="rounded-lg border bg-card p-4">
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-green-100 text-green-600">
-                <CheckCircle2 className="h-5 w-5" />
-              </div>
-              <div>
-                <p className="text-2xl font-bold">{stats.completed}</p>
-                <p className="text-sm text-muted-foreground">Complétés</p>
-              </div>
-            </div>
-          </div>
-
-          <div className="rounded-lg border bg-card p-4">
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-purple-100 text-purple-600">
-                <TrendingUp className="h-5 w-5" />
-              </div>
-              <div>
-                <p className="text-2xl font-bold">{stats.avgProgress}%</p>
-                <p className="text-sm text-muted-foreground">Progression moy.</p>
-              </div>
-            </div>
-          </div>
+          )}
         </div>
-
-        {/* Goals list */}
-        {goals.length === 0 ? (
-          <div className="flex-1 flex items-center justify-center p-8">
-            <div className="text-center text-muted-foreground">
-              <div className="rounded-full bg-muted p-4 mb-4 inline-block">
-                <Target className="h-8 w-8" />
-              </div>
-              <p className="text-lg font-medium">Aucun objectif</p>
-              <p className="text-sm mt-1">Créez votre premier objectif pour commencer</p>
-              <Button onClick={handleCreateGoal} className="mt-4">
-                Créer un objectif
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {goals.map((goal) => (
-              <GoalCard
-                key={goal.id}
-                goal={{
-                  ...goal,
-                  startDate: goal.startDate ? new Date(goal.startDate) : null,
-                  endDate: goal.endDate ? new Date(goal.endDate) : null,
-                }}
-                onEdit={handleEditGoal}
-                onDelete={(id) => deleteGoalMutation.mutate({ id })}
-                onToggleStatus={handleToggleStatus}
-                onClick={handleEditGoal}
-              />
-            ))}
-          </div>
-        )}
       </div>
 
       {/* Goal Modal */}
@@ -332,6 +311,115 @@ export default function GoalsPage() {
         mode={editingGoalId ? "edit" : "create"}
         existingCategories={categories || []}
       />
+
+      {/* Log progress dialog (goal.logProgress) */}
+      <Modal
+        open={!!progressGoalId}
+        onOpenChange={(open) => {
+          if (!open) setProgressGoalId(null);
+        }}
+        title="Ajouter une progression"
+        className="max-w-sm"
+      >
+        <div className="space-y-4">
+          <div>
+            <label className="mb-1 block text-sm font-medium">Valeur à ajouter</label>
+            <Input
+              type="number"
+              inputMode="decimal"
+              autoFocus
+              value={progressValue}
+              onChange={(e) => setProgressValue(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && handleSaveProgress()}
+              placeholder="ex : 1"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setProgressGoalId(null)}>
+              Annuler
+            </Button>
+            <Button
+              onClick={handleSaveProgress}
+              disabled={logProgressMutation.isPending || progressValue.trim() === ""}
+            >
+              Enregistrer
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Link habit dialog (goal.linkHabit) */}
+      <Modal
+        open={!!linkGoalId}
+        onOpenChange={(open) => {
+          if (!open) setLinkGoalId(null);
+        }}
+        title="Lier une habitude"
+        className="max-w-md"
+      >
+        {!habitsForLink || habitsForLink.length === 0 ? (
+          <p className="py-6 text-center text-sm text-muted-foreground">
+            Aucune habitude disponible. Créez d&apos;abord une habitude.
+          </p>
+        ) : (
+          <div className="max-h-80 space-y-1 overflow-auto">
+            {habitsForLink.map((habit) => {
+              const linked = linkedHabitIds.has(habit.id);
+              return (
+                <div
+                  key={habit.id}
+                  className="flex items-center justify-between rounded-lg border px-3 py-2"
+                >
+                  <span className="truncate text-sm">{habit.name}</span>
+                  {linked ? (
+                    <span className="inline-flex items-center gap-1 text-xs text-green-500">
+                      <Check className="h-3.5 w-3.5" /> Liée
+                    </span>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={linkHabitMutation.isPending}
+                      onClick={() =>
+                        linkGoalId &&
+                        linkHabitMutation.mutate({ goalId: linkGoalId, habitId: habit.id })
+                      }
+                    >
+                      <Link2 className="mr-1 h-3.5 w-3.5" /> Lier
+                    </Button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}
+
+function StatCard({
+  icon: Icon,
+  tone,
+  value,
+  label,
+}: {
+  icon: React.ElementType;
+  tone: string;
+  value: string;
+  label: string;
+}) {
+  return (
+    <div className="rounded-xl border bg-card p-4">
+      <div className="flex items-center gap-3">
+        <div className={`flex h-10 w-10 items-center justify-center rounded-full ${tone}`}>
+          <Icon className="h-5 w-5" />
+        </div>
+        <div>
+          <p className="text-2xl font-bold tabular-nums">{value}</p>
+          <p className="text-xs text-muted-foreground">{label}</p>
+        </div>
+      </div>
     </div>
   );
 }

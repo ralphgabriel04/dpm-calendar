@@ -12,6 +12,17 @@
     "@typescript-eslint/no-explicit-any": "warn",
     "@typescript-eslint/no-empty-object-type": "warn",
     "@typescript-eslint/no-unused-expressions": "warn",
-    "prefer-const": "warn"
+    "prefer-const": "warn",
+    "no-restricted-syntax": [
+      "error",
+      {
+        "selector": "MemberExpression[property.name=/^__dpm/]",
+        "message": "Claude Design prototype mock store (window.__dpm*) must not ship. Wire to the real tRPC backend — see MIGRATION_DESIGN_MATRIX.md §2."
+      },
+      {
+        "selector": "Identifier[name=/^__dpm/]",
+        "message": "Claude Design prototype global (__dpm*) is banned in app code. Use the real backend/hooks — see MIGRATION_DESIGN_MATRIX.md §2."
+      }
+    ]
   }
 }

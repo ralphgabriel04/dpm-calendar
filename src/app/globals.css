@@ -306,6 +306,28 @@
     overflow: hidden;
   }
 
+  /* --- Product-UI foundation utilities (Wave 0, ported from prototype styles.css) --- */
+  /* Transform-only entrance used by shared feedback components (EmptyState /
+     ErrorState) — animating transform (not opacity) so a frozen/reduced-motion
+     frame can never leave content invisible. */
+  .anim-fade-in {
+    animation: anim-fade-in 200ms cubic-bezier(0.33, 1, 0.68, 1);
+  }
+  @keyframes anim-fade-in {
+    from { transform: translateY(4px); }
+    to   { transform: translateY(0); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .anim-fade-in { animation: none !important; }
+  }
+  /* Tabular figures for aligned numeric columns (stats, durations, tables). */
+  .tabular-nums { font-variant-numeric: tabular-nums; }
+  /* Drag placeholder outline for @dnd-kit surfaces. */
+  .drag-ghost {
+    outline: 2px dashed hsl(var(--primary) / 0.5);
+    background: hsl(var(--primary) / 0.06);
+  }
+
   /* Animation utilities */
   .animate-in {
     animation: animate-in 0.2s ease-out;

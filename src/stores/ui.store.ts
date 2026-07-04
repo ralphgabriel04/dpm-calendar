@@ -10,6 +10,12 @@ interface UIState {
   taskModalOpen: boolean;
   selectedTaskId: string | null;
 
+  // Global "quick create" surface (CreateModalHost) — works on every page,
+  // independent of page-owned contextual editors. Always CREATE (never edit).
+  quickCreateOpen: boolean;
+  quickCreateType: "task" | "event";
+  quickCreateDefaultDate: Date | null;
+
   commandPaletteOpen: boolean;
 
   // Sidebar
@@ -24,6 +30,8 @@ interface UIState {
   closeEventModal: () => void;
   openTaskModal: (taskId?: string) => void;
   closeTaskModal: () => void;
+  openQuickCreate: (type?: "task" | "event", defaultDate?: Date) => void;
+  closeQuickCreate: () => void;
   toggleCommandPalette: () => void;
   toggleSidebar: () => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
@@ -36,6 +44,9 @@ export const useUIStore = create<UIState>((set) => ({
   eventModalDefaultDate: null,
   taskModalOpen: false,
   selectedTaskId: null,
+  quickCreateOpen: false,
+  quickCreateType: "task",
+  quickCreateDefaultDate: null,
   commandPaletteOpen: false,
   sidebarCollapsed: false,
 
@@ -65,6 +76,16 @@ export const useUIStore = create<UIState>((set) => ({
       taskModalOpen: false,
       selectedTaskId: null,
     }),
+
+  openQuickCreate: (type = "task", defaultDate) =>
+    set({
+      quickCreateOpen: true,
+      quickCreateType: type,
+      quickCreateDefaultDate: defaultDate ?? null,
+    }),
+
+  closeQuickCreate: () =>
+    set({ quickCreateOpen: false, quickCreateDefaultDate: null }),
 
   toggleCommandPalette: () =>
     set((state) => ({

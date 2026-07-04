@@ -1,560 +1,338 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { usePathname } from "next/navigation";
 import {
   CalendarDays,
-  Target,
-  Flame,
-  Archive,
-  Search,
-  Zap,
-  BarChart3,
   ChevronLeft,
   ChevronRight,
+  ListTodo,
+  StickyNote,
+  Pin,
+  PinOff,
   Plus,
-  X,
-  Check,
-  Clock,
-  Inbox,
+  PanelRightClose,
+  PanelRightOpen,
 } from "lucide-react";
-import { format, startOfWeek, endOfWeek, addWeeks, subWeeks } from "date-fns";
+import {
+  format,
+  startOfMonth,
+  endOfMonth,
+  startOfWeek,
+  endOfWeek,
+  eachDayOfInterval,
+  isSameMonth,
+  isToday,
+  addMonths,
+  subMonths,
+} from "date-fns";
 import { fr } from "date-fns/locale";
+import { toast } from "sonner";
 import { cn } from "@/shared/lib/utils";
-import { Button } from "@/shared/components/ui/Button";
-import { Input } from "@/shared/components/ui/Input";
 import { trpc } from "@/infrastructure/trpc/client";
-import Link from "next/link";
+import { useUIStore } from "@/stores/ui.store";
+import { StateView } from "@/shared/components/feedback";
 
-type PanelType = "tasks" | "objectives" | "habits" | "backlog" | "archive" | "rules" | "analytics" | "search" | null;
+const PRIORITY_DOT: Record<string, string> = {
+  URGENT: "bg-red-500",
+  HIGH: "bg-orange-500",
+  MEDIUM: "bg-yellow-500",
+  LOW: "bg-green-500",
+};
 
-interface MenuItem {
-  id: PanelType;
-  icon: React.ElementType;
-  label: string;
-  href?: string;
-}
-
-const menuItems: MenuItem[] = [
-  { id: "tasks", icon: CalendarDays, label: "Taches du jour" },
-  { id: "objectives", icon: Target, label: "Objectifs" },
-  { id: "habits", icon: Flame, label: "Habitudes" },
-  { id: "backlog", icon: Inbox, label: "Backlog" },
-  { id: "archive", icon: Archive, label: "Archive" },
-  { id: "rules", icon: Zap, label: "Regles", href: "/rules" },
-  { id: "analytics", icon: BarChart3, label: "Analytics", href: "/analytics" },
-  { id: "search", icon: Search, label: "Recherche" },
-];
-
+/**
+ * Claude Design right sidebar (Wave 1): MiniCalendar + Upcoming (today's
+ * priorities) + Quick Notes. Every section is branched to the REAL backend
+ * (`event.list`, `task.getTodayPriorities`, `notes.*`) with loading / empty /
+ * error states. No mock data.
+ */
 export function RightSidebarMenu() {
-  const [activePanel, setActivePanel] = useState<PanelType>(null);
+  const pathname = usePathname();
   const [isCollapsed, setIsCollapsed] = useState(false);
-  const [weekOffset, setWeekOffset] = useState(0);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [searchDateFilter, setSearchDateFilter] = useState<"anytime" | "today" | "week" | "month">("anytime");
-
-  // Fetch data
-  const { data: todayTasks } = trpc.task.list.useQuery({
-    status: ["TODO", "IN_PROGRESS"],
-  });
-
-  const { data: goals } = trpc.goal.list.useQuery({});
-
-  const { data: habits } = trpc.habit.list.useQuery({});
-
-  const { data: backlogTasks } = trpc.task.list.useQuery({
-    status: ["TODO"],
-    includeCompleted: false,
-  });
-
-  const { data: archivedTasks } = trpc.task.list.useQuery({
-    status: ["DONE", "CANCELLED"],
-    includeCompleted: true,
-  });
-
-  const { data: searchResults } = trpc.task.list.useQuery(
-    { search: searchQuery },
-    { enabled: searchQuery.length > 0 }
-  );
-
-  const handleMenuClick = (item: MenuItem) => {
-    if (item.href) {
-      // Navigation items - don't open panel
-      return;
-    }
-    if (activePanel === item.id) {
-      setActivePanel(null);
-    } else {
-      setActivePanel(item.id);
-    }
-  };
-
-  const currentWeekStart = startOfWeek(addWeeks(new Date(), weekOffset), { weekStartsOn: 1 });
-  const currentWeekEnd = endOfWeek(addWeeks(new Date(), weekOffset), { weekStartsOn: 1 });
-
-  const renderPanel = () => {
-    switch (activePanel) {
-      case "tasks":
-        return (
-          <div className="flex flex-col h-full">
-            <div className="p-4 border-b">
-              <h3 className="font-semibold">
-                {format(new Date(), "EEEE", { locale: fr })}
-              </h3>
-              <p className="text-sm text-muted-foreground">
-                {format(new Date(), "d MMMM", { locale: fr })}
-              </p>
-            </div>
-            <div className="flex-1 overflow-auto p-4">
-              <div className="flex items-center gap-2 text-sm text-muted-foreground mb-4">
-                <span>Tasks</span>
-                <span className="text-xs">T</span>
-              </div>
-              {todayTasks && todayTasks.length > 0 ? (
-                <div className="space-y-2">
-                  {todayTasks.slice(0, 10).map((task) => (
-                    <div
-                      key={task.id}
-                      className="flex items-center gap-2 p-2 rounded-md hover:bg-accent cursor-pointer"
-                    >
-                      <div
-                        className={cn(
-                          "w-4 h-4 rounded border-2 flex items-center justify-center",
-                          task.status === "DONE"
-                            ? "bg-primary border-primary"
-                            : "border-muted-foreground"
-                        )}
-                      >
-                        {task.status === "DONE" && (
-                          <Check className="h-3 w-3 text-primary-foreground" />
-                        )}
-                      </div>
-                      <span className={cn(
-                        "text-sm flex-1",
-                        task.status === "DONE" && "line-through text-muted-foreground"
-                      )}>
-                        {task.title}
-                      </span>
-                      {task.plannedDuration && (
-                        <span className="text-xs text-muted-foreground">
-                          {task.plannedDuration}m
-                        </span>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <button className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground w-full p-2 rounded-md hover:bg-accent">
-                  <Plus className="h-4 w-4" />
-                  Add task
-                </button>
-              )}
-            </div>
-          </div>
-        );
-
-      case "objectives":
-        return (
-          <div className="flex flex-col h-full">
-            <div className="p-4 border-b">
-              <div className="flex items-center justify-between">
-                <h3 className="font-semibold">Weekly objectives</h3>
-                <div className="flex items-center gap-1">
-                  <button
-                    onClick={() => setWeekOffset((w) => w - 1)}
-                    className="p-1 hover:bg-accent rounded"
-                  >
-                    <ChevronLeft className="h-4 w-4" />
-                  </button>
-                  <button
-                    onClick={() => setWeekOffset((w) => w + 1)}
-                    className="p-1 hover:bg-accent rounded"
-                  >
-                    <ChevronRight className="h-4 w-4" />
-                  </button>
-                </div>
-              </div>
-              <p className="text-sm text-muted-foreground">
-                {format(currentWeekStart, "d MMMM", { locale: fr })} -{" "}
-                {format(currentWeekEnd, "d MMMM", { locale: fr })}
-              </p>
-            </div>
-            <div className="flex-1 overflow-auto p-4">
-              {goals && goals.length > 0 ? (
-                <div className="space-y-2">
-                  {goals.slice(0, 5).map((goal) => {
-                    const progress = goal.targetValue > 0
-                      ? Math.min(100, (goal.currentValue / goal.targetValue) * 100)
-                      : 0;
-                    return (
-                      <div
-                        key={goal.id}
-                        className="p-3 rounded-md border hover:bg-accent cursor-pointer"
-                      >
-                        <div className="flex items-center gap-2">
-                          <Target className="h-4 w-4 text-primary" />
-                          <span className="text-sm font-medium">{goal.title}</span>
-                        </div>
-                        <div className="mt-2 h-1.5 bg-muted rounded-full overflow-hidden">
-                          <div
-                            className="h-full bg-primary rounded-full"
-                            style={{ width: `${progress}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="text-center py-8">
-                  <button className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground mx-auto p-2 rounded-md hover:bg-accent">
-                    <Plus className="h-4 w-4" />
-                    Add objective
-                  </button>
-                  <p className="text-xs text-muted-foreground mt-2">
-                    Add your key objectives for this week.
-                  </p>
-                </div>
-              )}
-            </div>
-            <div className="p-3 border-t text-center">
-              <Link
-                href="/goals"
-                className="text-xs text-muted-foreground hover:text-foreground"
-              >
-                Objectives - R
-              </Link>
-            </div>
-          </div>
-        );
-
-      case "habits":
-        return (
-          <div className="flex flex-col h-full">
-            <div className="p-4 border-b">
-              <h3 className="font-semibold">Habitudes</h3>
-              <p className="text-sm text-muted-foreground">
-                Suivi quotidien
-              </p>
-            </div>
-            <div className="flex-1 overflow-auto p-4">
-              {habits && habits.length > 0 ? (
-                <div className="space-y-2">
-                  {habits.map((habit) => (
-                    <div
-                      key={habit.id}
-                      className="flex items-center gap-3 p-3 rounded-md border hover:bg-accent cursor-pointer"
-                    >
-                      <div
-                        className="w-8 h-8 rounded-full flex items-center justify-center"
-                        style={{ backgroundColor: habit.color || "#3b82f6" }}
-                      >
-                        <Flame className="h-4 w-4 text-white" />
-                      </div>
-                      <div className="flex-1">
-                        <span className="text-sm font-medium">{habit.name}</span>
-                        <div className="flex items-center gap-1 text-xs text-muted-foreground">
-                          <Flame className="h-3 w-3 text-orange-500" />
-                          <span>{habit.currentStreak || 0} jours</span>
-                        </div>
-                      </div>
-                      <div className="w-6 h-6 rounded border-2 border-muted-foreground" />
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="text-center py-8">
-                  <Link
-                    href="/habits"
-                    className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground mx-auto p-2 rounded-md hover:bg-accent inline-flex"
-                  >
-                    <Plus className="h-4 w-4" />
-                    Creer une habitude
-                  </Link>
-                </div>
-              )}
-            </div>
-            <div className="p-3 border-t text-center">
-              <Link
-                href="/habits"
-                className="text-xs text-muted-foreground hover:text-foreground"
-              >
-                Voir toutes les habitudes
-              </Link>
-            </div>
-          </div>
-        );
-
-      case "backlog":
-        return (
-          <div className="flex flex-col h-full">
-            <div className="p-4 border-b">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="font-semibold">Backlog</h3>
-                  <p className="text-xs text-muted-foreground"># all</p>
-                </div>
-                <div className="relative">
-                  <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 text-muted-foreground" />
-                  <Input
-                    placeholder="Search"
-                    className="h-7 w-24 pl-7 text-xs"
-                  />
-                </div>
-              </div>
-            </div>
-            <div className="flex-1 overflow-auto p-4">
-              <button className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground w-full p-2 rounded-md hover:bg-accent mb-4">
-                <Plus className="h-4 w-4" />
-                Add a task
-              </button>
-              {backlogTasks && backlogTasks.filter(t => !t.dueAt).length > 0 ? (
-                <div className="space-y-2">
-                  {backlogTasks
-                    .filter((t) => !t.dueAt)
-                    .slice(0, 10)
-                    .map((task) => (
-                      <div
-                        key={task.id}
-                        className="flex items-center gap-2 p-2 rounded-md hover:bg-accent cursor-pointer"
-                      >
-                        <div className="w-4 h-4 rounded border-2 border-muted-foreground" />
-                        <span className="text-sm flex-1">{task.title}</span>
-                      </div>
-                    ))}
-                </div>
-              ) : (
-                <p className="text-sm text-muted-foreground">
-                  Add tasks you want to work on someday but aren&apos;t ready to
-                  commit to yet.
-                </p>
-              )}
-            </div>
-            <div className="p-3 border-t text-center">
-              <span className="text-xs text-muted-foreground">Backlog - B</span>
-            </div>
-          </div>
-        );
-
-      case "archive":
-        return (
-          <div className="flex flex-col h-full">
-            <div className="p-4 border-b">
-              <div className="flex items-center justify-between">
-                <span className="text-sm">Auto-archive</span>
-                <div className="w-10 h-5 bg-primary rounded-full relative cursor-pointer">
-                  <div className="absolute right-0.5 top-0.5 w-4 h-4 bg-white rounded-full" />
-                </div>
-              </div>
-            </div>
-            <div className="p-4 border-b">
-              <div className="flex items-center justify-between">
-                <h3 className="font-semibold">Archive</h3>
-                <button className="text-xs text-muted-foreground hover:text-foreground">
-                  Delete all
-                </button>
-              </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                Tasks which have rolled over at least:{" "}
-                <span className="text-primary cursor-pointer">4 consecutive days</span>
-              </p>
-            </div>
-            <div className="flex-1 overflow-auto p-4">
-              {archivedTasks && archivedTasks.length > 0 ? (
-                <div className="space-y-2">
-                  {archivedTasks.slice(0, 10).map((task) => (
-                    <div
-                      key={task.id}
-                      className="flex items-center gap-2 p-2 rounded-md hover:bg-accent cursor-pointer opacity-60"
-                    >
-                      <div className="w-4 h-4 rounded border-2 border-muted-foreground bg-muted" />
-                      <span className="text-sm flex-1 line-through">
-                        {task.title}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-sm text-muted-foreground">Empty.</p>
-              )}
-            </div>
-            <div className="p-3 border-t text-center">
-              <span className="text-xs text-muted-foreground">Archive - A</span>
-            </div>
-          </div>
-        );
-
-      case "search":
-        return (
-          <div className="flex flex-col h-full">
-            <div className="p-4 border-b">
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                <Input
-                  placeholder="Search..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="pl-9"
-                  autoFocus
-                />
-              </div>
-              <div className="flex items-center gap-2 mt-3 text-xs">
-                <button className="text-primary font-medium">Filter</button>
-                <span className="text-muted-foreground">Date:</span>
-                <select
-                  value={searchDateFilter}
-                  onChange={(e) =>
-                    setSearchDateFilter(
-                      e.target.value as typeof searchDateFilter
-                    )
-                  }
-                  className="bg-transparent text-muted-foreground"
-                >
-                  <option value="anytime">Anytime</option>
-                  <option value="today">Today</option>
-                  <option value="week">This week</option>
-                  <option value="month">This month</option>
-                </select>
-                <span className="text-muted-foreground">Channel:</span>
-                <span className="text-muted-foreground">all</span>
-              </div>
-            </div>
-            <div className="flex-1 overflow-auto p-4">
-              {searchQuery && searchResults && searchResults.length > 0 ? (
-                <div className="space-y-2">
-                  {searchResults.map((task) => (
-                    <div
-                      key={task.id}
-                      className="p-3 rounded-md hover:bg-accent cursor-pointer"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm font-medium">{task.title}</span>
-                        {task.dueAt && (
-                          <span className="text-xs text-muted-foreground">
-                            {format(new Date(task.dueAt), "MMM d", { locale: fr })}
-                          </span>
-                        )}
-                      </div>
-                      {task.tags && task.tags.length > 0 && (
-                        <span className="text-xs text-primary">
-                          # {task.tags[0]}
-                        </span>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              ) : searchQuery ? (
-                <p className="text-sm text-muted-foreground text-center py-8">
-                  No results found
-                </p>
-              ) : (
-                <p className="text-sm text-muted-foreground text-center py-8">
-                  Enter a search term
-                </p>
-              )}
-            </div>
-            <div className="p-3 border-t text-center">
-              <span className="text-xs text-muted-foreground">
-                Search - Ctrl F
-              </span>
-            </div>
-          </div>
-        );
-
-      default:
-        return null;
-    }
-  };
+  const openQuickCreate = useUIStore((s) => s.openQuickCreate);
 
   if (isCollapsed) {
     return (
-      <div className="flex items-start pt-4 w-full h-full bg-card border-l">
+      <div className="flex h-full w-full flex-col items-center gap-2 border-l bg-card py-4">
         <button
           onClick={() => setIsCollapsed(false)}
-          className="p-2 hover:bg-accent rounded-md"
+          className="rounded-md p-2 text-muted-foreground hover:bg-accent hover:text-foreground"
+          title="Ouvrir le panneau"
+          aria-label="Ouvrir le panneau latéral"
         >
-          <ChevronLeft className="h-4 w-4" />
+          <PanelRightOpen className="h-4 w-4" />
         </button>
+        <div className="mt-2 flex flex-col items-center gap-3 text-muted-foreground">
+          <CalendarDays className="h-4 w-4" />
+          <ListTodo className="h-4 w-4" />
+          <StickyNote className="h-4 w-4" />
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="flex h-full w-full">
-      {/* Panel content */}
-      {activePanel && (
-        <div className="flex-1 min-w-0 border-l bg-card flex flex-col">
-          <div className="flex items-center justify-between p-2 border-b">
-            <button
-              onClick={() => setActivePanel(null)}
-              className="p-1 hover:bg-accent rounded"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-          <div className="flex-1 overflow-hidden">{renderPanel()}</div>
-        </div>
-      )}
-
-      {/* Icon menu */}
-      <div className="w-12 flex-shrink-0 border-l bg-card/50 flex flex-col items-center py-4 gap-1">
-        {/* Collapse button */}
+    <div className="flex h-full w-full flex-col overflow-hidden border-l bg-card">
+      <div className="flex items-center justify-between border-b px-3 py-2">
+        <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          Aperçu
+        </span>
         <button
           onClick={() => setIsCollapsed(true)}
-          className="p-2 hover:bg-accent rounded-md mb-2"
-          title="Reduire"
+          className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+          title="Réduire le panneau"
+          aria-label="Réduire le panneau latéral"
         >
-          <ChevronRight className="h-4 w-4" />
-        </button>
-
-        {/* Menu items */}
-        {menuItems.map((item) => {
-          const Icon = item.icon;
-          const isActive = activePanel === item.id;
-
-          if (item.href) {
-            return (
-              <Link
-                key={item.id}
-                href={item.href}
-                className={cn(
-                  "p-2 rounded-md transition-colors relative",
-                  "hover:bg-accent text-muted-foreground hover:text-foreground"
-                )}
-                title={item.label}
-              >
-                <Icon className="h-5 w-5" />
-              </Link>
-            );
-          }
-
-          return (
-            <button
-              key={item.id}
-              onClick={() => handleMenuClick(item)}
-              className={cn(
-                "p-2 rounded-md transition-colors relative",
-                isActive
-                  ? "bg-accent text-foreground"
-                  : "hover:bg-accent text-muted-foreground hover:text-foreground"
-              )}
-              title={item.label}
-            >
-              <Icon className="h-5 w-5" />
-            </button>
-          );
-        })}
-
-        {/* Spacer */}
-        <div className="flex-1" />
-
-        {/* Add button */}
-        <button
-          className="p-2 hover:bg-accent rounded-md text-muted-foreground hover:text-foreground"
-          title="Ajouter"
-        >
-          <Plus className="h-5 w-5" />
+          <PanelRightClose className="h-4 w-4" />
         </button>
       </div>
+
+      <div className="flex-1 space-y-4 overflow-auto p-3">
+        {/* MiniCalendar — hidden on the calendar route (redundant there). */}
+        {!pathname.startsWith("/calendar") && <MiniCalendar />}
+        <UpcomingTasks onAdd={() => openQuickCreate("task")} />
+        <QuickNotes />
+      </div>
     </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+
+function MiniCalendar() {
+  const [month, setMonth] = useState(() => new Date());
+
+  const gridStart = startOfWeek(startOfMonth(month), { weekStartsOn: 1 });
+  const gridEnd = endOfWeek(endOfMonth(month), { weekStartsOn: 1 });
+  const days = eachDayOfInterval({ start: gridStart, end: gridEnd });
+
+  const eventsQuery = trpc.event.list.useQuery({
+    startDate: gridStart,
+    endDate: gridEnd,
+  });
+
+  const eventDays = useMemo(() => {
+    const set = new Set<string>();
+    for (const e of eventsQuery.data ?? []) {
+      const d = (e as { startAt?: string | Date }).startAt;
+      if (d) set.add(format(new Date(d), "yyyy-MM-dd"));
+    }
+    return set;
+  }, [eventsQuery.data]);
+
+  const weekdays = ["L", "M", "M", "J", "V", "S", "D"];
+
+  return (
+    <section className="rounded-xl border bg-card p-3">
+      <header className="mb-2 flex items-center justify-between">
+        <span className="text-sm font-medium capitalize">
+          {format(month, "MMMM yyyy", { locale: fr })}
+        </span>
+        <div className="flex items-center gap-1">
+          <button
+            onClick={() => setMonth((m) => subMonths(m, 1))}
+            className="rounded p-1 text-muted-foreground hover:bg-accent"
+            aria-label="Mois précédent"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+          <button
+            onClick={() => setMonth((m) => addMonths(m, 1))}
+            className="rounded p-1 text-muted-foreground hover:bg-accent"
+            aria-label="Mois suivant"
+          >
+            <ChevronRight className="h-4 w-4" />
+          </button>
+        </div>
+      </header>
+      <div className="grid grid-cols-7 gap-0.5 text-center">
+        {weekdays.map((d, i) => (
+          <span key={i} className="py-1 text-[10px] font-medium text-muted-foreground">
+            {d}
+          </span>
+        ))}
+        {days.map((day) => {
+          const inMonth = isSameMonth(day, month);
+          const today = isToday(day);
+          const hasEvent = eventDays.has(format(day, "yyyy-MM-dd"));
+          return (
+            <div
+              key={day.toISOString()}
+              className={cn(
+                "relative flex h-7 items-center justify-center rounded-md text-xs tabular-nums",
+                today
+                  ? "bg-primary font-semibold text-primary-foreground"
+                  : inMonth
+                    ? "text-foreground hover:bg-accent"
+                    : "text-muted-foreground/40"
+              )}
+            >
+              {format(day, "d")}
+              {hasEvent && !today && (
+                <span className="absolute bottom-0.5 h-1 w-1 rounded-full bg-primary" />
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+
+function UpcomingTasks({ onAdd }: { onAdd: () => void }) {
+  const query = trpc.task.getTodayPriorities.useQuery();
+
+  return (
+    <section className="rounded-xl border bg-card p-3">
+      <header className="mb-2 flex items-center justify-between">
+        <span className="text-sm font-medium">Priorités du jour</span>
+        <button
+          onClick={onAdd}
+          className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+          aria-label="Ajouter une tâche"
+        >
+          <Plus className="h-4 w-4" />
+        </button>
+      </header>
+
+      {query.isPending ? (
+        <StateView kind="loading" rows={3} />
+      ) : query.isError ? (
+        <StateView kind="error" onRetry={() => query.refetch()} />
+      ) : query.data.tasks.length === 0 ? (
+        <StateView
+          kind="empty"
+          empty={{
+            icon: ListTodo,
+            title: "Aucune priorité",
+            description: "Rien d'urgent pour aujourd'hui.",
+            action: { label: "Ajouter", onClick: onAdd, icon: Plus },
+          }}
+        />
+      ) : (
+        <ul className="space-y-1.5">
+          {query.data.tasks.map((task) => (
+            <li
+              key={task.id}
+              className="flex items-center gap-2 rounded-md p-1.5 hover:bg-accent"
+            >
+              <span
+                className={cn(
+                  "h-2 w-2 shrink-0 rounded-full",
+                  PRIORITY_DOT[task.priority] ?? "bg-muted-foreground"
+                )}
+              />
+              <span className="flex-1 truncate text-sm">{task.title}</span>
+              {task.dueAt && (
+                <span className="text-[10px] text-muted-foreground tabular-nums">
+                  {format(new Date(task.dueAt), "HH:mm")}
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+
+function QuickNotes() {
+  const [draft, setDraft] = useState("");
+  const utils = trpc.useUtils();
+  const query = trpc.notes.list.useQuery({});
+
+  const createNote = trpc.notes.create.useMutation({
+    onSuccess: () => {
+      setDraft("");
+      utils.notes.list.invalidate();
+    },
+    onError: (e) => toast.error("Note non enregistrée", { description: e.message }),
+  });
+
+  const togglePin = trpc.notes.togglePin.useMutation({
+    onSuccess: () => utils.notes.list.invalidate(),
+  });
+
+  const submit = () => {
+    const content = draft.trim();
+    if (!content) return;
+    createNote.mutate({ content });
+  };
+
+  const notes = useMemo(() => {
+    const list = [...(query.data ?? [])];
+    list.sort((a, b) => Number(b.isPinned) - Number(a.isPinned));
+    return list.slice(0, 6);
+  }, [query.data]);
+
+  return (
+    <section className="rounded-xl border bg-card p-3">
+      <header className="mb-2 flex items-center gap-2">
+        <StickyNote className="h-4 w-4 text-muted-foreground" />
+        <span className="text-sm font-medium">Notes rapides</span>
+      </header>
+
+      <div className="mb-2 flex items-center gap-1.5">
+        <input
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") submit();
+          }}
+          placeholder="Une note rapide…"
+          className="h-8 flex-1 rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        />
+        <button
+          onClick={submit}
+          disabled={createNote.isPending || !draft.trim()}
+          className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
+          aria-label="Ajouter la note"
+        >
+          <Plus className="h-4 w-4" />
+        </button>
+      </div>
+
+      {query.isPending ? (
+        <StateView kind="loading" rows={2} />
+      ) : query.isError ? (
+        <StateView kind="error" onRetry={() => query.refetch()} />
+      ) : notes.length === 0 ? (
+        <p className="py-2 text-center text-xs text-muted-foreground">
+          Aucune note pour l&apos;instant.
+        </p>
+      ) : (
+        <ul className="space-y-1">
+          {notes.map((note) => (
+            <li
+              key={note.id}
+              className="group flex items-start gap-2 rounded-md p-1.5 hover:bg-accent"
+            >
+              <span className="flex-1 whitespace-pre-wrap break-words text-sm">
+                {note.title ? (
+                  <span className="font-medium">{note.title}: </span>
+                ) : null}
+                {note.content}
+              </span>
+              <button
+                onClick={() => togglePin.mutate({ id: note.id })}
+                className="text-muted-foreground opacity-0 transition-opacity hover:text-foreground group-hover:opacity-100"
+                aria-label={note.isPinned ? "Désépingler" : "Épingler"}
+                title={note.isPinned ? "Désépingler" : "Épingler"}
+              >
+                {note.isPinned ? (
+                  <Pin className="h-3.5 w-3.5 fill-current text-primary opacity-100" />
+                ) : (
+                  <PinOff className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }

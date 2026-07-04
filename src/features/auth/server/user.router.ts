@@ -40,31 +40,49 @@ export const userRouter = createTRPCRouter({
           })),
         })).optional(),
         planningTime: z.enum(["morning", "evening"]).default("morning"),
+        // Wave 7.3 — onboarding answers (all optional; safe for existing users)
+        language: z.string().optional(),
+        role: z.string().optional(),
+        referralSource: z.string().optional(),
+        goals: z.array(z.string()).optional(),
+        selectedCalendars: z.array(z.string()).optional(),
+        recurringTasks: z
+          .array(
+            z.object({
+              id: z.string(),
+              title: z.string(),
+              emoji: z.string().optional(),
+              duration: z.number().int().nonnegative().optional(),
+            })
+          )
+          .optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
       const userId = ctx.session.user.id;
 
+      // Single data object for create + update. Prisma skips `undefined`, so
+      // optional answers only overwrite when actually provided.
+      const prefsData = {
+        connectedTaskManagers: input.connectedTaskManagers,
+        connectedCalendars: input.connectedCalendars,
+        workingHoursStart: input.workingHoursStart,
+        workingHoursEnd: input.workingHoursEnd,
+        weeklyWorkHours: input.weeklyWorkHours,
+        planningTime: input.planningTime,
+        language: input.language,
+        role: input.role,
+        referralSource: input.referralSource,
+        goals: input.goals,
+        selectedCalendars: input.selectedCalendars,
+        recurringTasks: input.recurringTasks,
+      };
+
       // Upsert user preferences
       await ctx.db.userPreferences.upsert({
         where: { userId },
-        create: {
-          userId,
-          connectedTaskManagers: input.connectedTaskManagers,
-          connectedCalendars: input.connectedCalendars,
-          workingHoursStart: input.workingHoursStart,
-          workingHoursEnd: input.workingHoursEnd,
-          weeklyWorkHours: input.weeklyWorkHours,
-          planningTime: input.planningTime,
-        },
-        update: {
-          connectedTaskManagers: input.connectedTaskManagers,
-          connectedCalendars: input.connectedCalendars,
-          workingHoursStart: input.workingHoursStart,
-          workingHoursEnd: input.workingHoursEnd,
-          weeklyWorkHours: input.weeklyWorkHours,
-          planningTime: input.planningTime,
-        },
+        create: { userId, ...prefsData },
+        update: prefsData,
       });
 
       // Mark onboarding as completed
@@ -115,6 +133,27 @@ export const userRouter = createTRPCRouter({
           })),
         })).optional(),
         planningTime: z.enum(["morning", "evening"]).optional(),
+        dashboardWidgets: z
+          .object({
+            hidden: z.array(z.string()).optional(),
+            availableMinutes: z.number().optional(),
+          })
+          .optional(),
+        // Wave 7.3 — onboarding answers, also editable from settings later.
+        role: z.string().optional(),
+        referralSource: z.string().optional(),
+        goals: z.array(z.string()).optional(),
+        selectedCalendars: z.array(z.string()).optional(),
+        recurringTasks: z
+          .array(
+            z.object({
+              id: z.string(),
+              title: z.string(),
+              emoji: z.string().optional(),
+              duration: z.number().int().nonnegative().optional(),
+            })
+          )
+          .optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {

@@ -38,6 +38,42 @@ export const billingRouter = createTRPCRouter({
     };
   }),
 
+  // Real usage counts for the caller (no fabricated limits — the backend has
+  // no per-plan quota config, so we report actual counts only). All scoped to
+  // the authenticated user.
+  getUsage: protectedProcedure.query(async ({ ctx }) => {
+    const uid = ctx.session.user.id;
+    const [
+      tasks,
+      calendars,
+      events,
+      spaces,
+      integrations,
+      automations,
+      syncAccounts,
+      suggestions,
+    ] = await Promise.all([
+      ctx.db.task.count({ where: { userId: uid } }),
+      ctx.db.calendar.count({ where: { userId: uid } }),
+      ctx.db.event.count({ where: { userId: uid } }),
+      ctx.db.spaceMember.count({ where: { userId: uid } }),
+      ctx.db.externalIntegration.count({ where: { userId: uid } }),
+      ctx.db.rule.count({ where: { userId: uid } }),
+      ctx.db.calendarAccount.count({ where: { userId: uid } }),
+      ctx.db.suggestion.count({ where: { userId: uid } }),
+    ]);
+    return {
+      tasks,
+      calendars,
+      events,
+      spaces,
+      integrations,
+      automations,
+      syncAccounts,
+      suggestions,
+    };
+  }),
+
   // The plan catalogue with Stripe price IDs (null when not configured).
   getPlans: protectedProcedure.query(() => {
     return {

@@ -7,7 +7,7 @@ import superjson from "superjson";
 import { Toaster } from "sonner";
 import { SessionProvider } from "next-auth/react";
 import { trpc } from "@/infrastructure/trpc/client";
-import { ThemeProvider } from "@/shared/components/theme";
+import { ThemeProvider, AccentProvider } from "@/shared/components/theme";
 import { CommandPalette } from "@/shared/components/command";
 import { useUIStore } from "@/stores/ui.store";
 
@@ -58,8 +58,10 @@ export function Providers({ children }: { children: React.ReactNode }) {
       <trpc.Provider client={trpcClient} queryClient={queryClient}>
         <QueryClientProvider client={queryClient}>
           <ThemeProvider>
-            {children}
-            <CommandPaletteWrapper />
+            <AccentProvider>
+              {children}
+              <CommandPaletteWrapper />
+            </AccentProvider>
             <Toaster
               position="bottom-right"
               richColors

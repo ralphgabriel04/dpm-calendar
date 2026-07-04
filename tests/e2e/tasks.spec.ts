@@ -54,3 +54,27 @@ test.describe("tasks", () => {
     await expect(page.getByText(editedTitle, { exact: false })).toBeVisible();
   });
 });
+
+/**
+ * Wave 5F.1 — Tasks re-skin smoke (no seed required; loading/empty/error states
+ * + header render). Auth-gated; runs in CI.
+ */
+test.describe("tasks (Wave 5F.1 — smoke)", () => {
+  test.beforeEach(async ({ page }) => {
+    await login(page);
+    await page.goto("/tasks");
+  });
+
+  test("renders the Tasks header", async ({ page }) => {
+    await expect(page.getByRole("heading", { name: /^tâches$/i })).toBeVisible();
+  });
+
+  test("toolbar actions present (desktop)", async ({ page }) => {
+    test.skip(
+      (page.viewportSize()?.width ?? 1280) < 1024,
+      "toolbar labels are desktop-only",
+    );
+    await expect(page.getByRole("button", { name: /trier/i })).toBeVisible();
+    await expect(page.getByRole("button", { name: /filtres/i })).toBeVisible();
+  });
+});

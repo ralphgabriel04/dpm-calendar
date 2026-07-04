@@ -214,9 +214,12 @@ export function EisenhowerMatrix({
             {/* Tasks */}
             <div className="space-y-2">
               {tasks.length === 0 ? (
-                <p className="text-sm text-muted-foreground text-center py-8">
-                  Aucune tâche dans ce quadrant
-                </p>
+                <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border/60 py-8 text-center">
+                  <Icon className={cn("h-5 w-5 opacity-40", quadrant.color)} />
+                  <p className="text-sm text-muted-foreground">
+                    Aucune tâche « {quadrant.title.toLowerCase()} »
+                  </p>
+                </div>
               ) : (
                 tasks.map((task) => (
                   <TaskCard

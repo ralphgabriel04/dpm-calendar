@@ -1,120 +1,120 @@
 "use client";
 
-import { useState, useMemo } from "react";
-import { Plus, Search, X, Flame, Target, Calendar } from "lucide-react";
-import { format, startOfWeek, eachDayOfInterval, endOfWeek, subDays } from "date-fns";
+import { useMemo } from "react";
+import { Plus, Search, X, Flame, Target, Calendar, CalendarCheck } from "lucide-react";
+import { format, startOfDay, subDays } from "date-fns";
 import { fr } from "date-fns/locale";
 import { useHabitStore } from "@/stores/habit.store";
 import { trpc } from "@/infrastructure/trpc/client";
-import { cn } from "@/shared/lib/utils";
 
 // Components
-import { HabitCard, HabitModal, StreakDisplay, type HabitFormData } from "@/features/habits/components";
+import { HabitCard, HabitModal, type HabitFormData } from "@/features/habits/components";
 import { Input } from "@/shared/components/ui/Input";
 import { Button } from "@/shared/components/ui/Button";
+import { StateView, EmptyState } from "@/shared/components/feedback";
 
 export default function HabitsPage() {
   const { filters, setFilter, habitModalOpen, editingHabitId, openHabitModal, closeHabitModal } =
     useHabitStore();
 
-  // Fetch habits with today status
-  const { data: habitsData, refetch: refetchHabits } = trpc.habit.getTodayStatus.useQuery();
+  const utils = trpc.useUtils();
 
-  // Get a specific habit for editing
+  // Habits + today status (real: streak & completedToday derived server-side from logs)
+  const habitsQuery = trpc.habit.getTodayStatus.useQuery();
+  const allHabits = useMemo(() => habitsQuery.data ?? [], [habitsQuery.data]);
+
+  // Last 7 days per habit (real heatmap) — one source, feeds both cards & week stat.
+  const today = startOfDay(new Date());
+  const weekStart = subDays(today, 6);
+  const heatmapResults = trpc.useQueries((t) =>
+    allHabits.map((h) =>
+      t.habit.getHeatmap({ habitId: h.id, startDate: weekStart, endDate: today })
+    )
+  );
+  const heatmapByHabit = useMemo(() => {
+    const map = new Map<string, { date: string; completed: boolean; count: number }[]>();
+    allHabits.forEach((h, i) => {
+      const data = heatmapResults[i]?.data;
+      if (data) map.set(h.id, data);
+    });
+    return map;
+  }, [allHabits, heatmapResults]);
+
+  // Editing habit
   const { data: editingHabit } = trpc.habit.get.useQuery(
     { id: editingHabitId! },
     { enabled: !!editingHabitId }
   );
 
-  // Mutations
+  // Mutations — invalidate the whole habit router so status + heatmaps refresh.
   const createHabitMutation = trpc.habit.create.useMutation({
     onSuccess: () => {
-      refetchHabits();
+      utils.habit.invalidate();
       closeHabitModal();
     },
   });
-
   const updateHabitMutation = trpc.habit.update.useMutation({
     onSuccess: () => {
-      refetchHabits();
+      utils.habit.invalidate();
       closeHabitModal();
     },
   });
-
   const deleteHabitMutation = trpc.habit.delete.useMutation({
     onSuccess: () => {
-      refetchHabits();
+      utils.habit.invalidate();
       closeHabitModal();
     },
   });
-
   const logHabitMutation = trpc.habit.log.useMutation({
-    onSuccess: () => refetchHabits(),
+    onSuccess: () => utils.habit.invalidate(),
   });
 
-  // Filter habits
+  // Search filter
   const habits = useMemo(() => {
-    if (!habitsData) return [];
-    return habitsData.filter((habit) => {
-      if (filters.search && !habit.name.toLowerCase().includes(filters.search.toLowerCase())) {
-        return false;
-      }
-      if (!filters.showInactive && !habit.isActive) {
-        return false;
-      }
-      return true;
-    });
-  }, [habitsData, filters]);
+    if (!filters.search) return allHabits;
+    const q = filters.search.toLowerCase();
+    return allHabits.filter((h) => h.name.toLowerCase().includes(q));
+  }, [allHabits, filters.search]);
 
-  // Stats
+  // Stats (real)
   const stats = useMemo(() => {
-    if (!habits.length) return { completed: 0, total: 0, totalStreak: 0 };
-    const completed = habits.filter((h) => h.completedToday).length;
-    const totalStreak = habits.reduce((sum, h) => sum + h.currentStreak, 0);
-    return { completed, total: habits.length, totalStreak };
-  }, [habits]);
+    const completed = allHabits.filter((h) => h.completedToday).length;
+    const total = allHabits.length;
+    const totalStreak = allHabits.reduce((sum, h) => sum + h.currentStreak, 0);
+    const todayPct = total > 0 ? Math.round((completed / total) * 100) : 0;
+
+    let doneDays = 0;
+    let possibleDays = 0;
+    for (const h of allHabits) {
+      const arr = heatmapByHabit.get(h.id);
+      if (arr) {
+        possibleDays += arr.length;
+        doneDays += arr.filter((d) => d.completed).length;
+      }
+    }
+    const weekPct = possibleDays > 0 ? Math.round((doneDays / possibleDays) * 100) : 0;
+
+    return { completed, total, totalStreak, todayPct, weekPct };
+  }, [allHabits, heatmapByHabit]);
 
   // Handlers
-  const handleCreateHabit = () => {
-    openHabitModal();
-  };
-
-  const handleEditHabit = (habitId: string) => {
-    openHabitModal(habitId);
-  };
-
+  const handleCreateHabit = () => openHabitModal();
+  const handleEditHabit = (habitId: string) => openHabitModal(habitId);
   const handleToggleHabit = (habitId: string, completed: boolean) => {
-    logHabitMutation.mutate({
-      habitId,
-      date: new Date(),
-      completed,
-    });
+    logHabitMutation.mutate({ habitId, date: new Date(), completed });
   };
-
   const handleSubmitHabit = (data: HabitFormData) => {
-    // Convert null goalId to undefined for the mutation
-    const mutationData = {
-      ...data,
-      goalId: data.goalId ?? undefined,
-    };
-
+    const mutationData = { ...data, goalId: data.goalId ?? undefined };
     if (editingHabitId) {
-      updateHabitMutation.mutate({
-        id: editingHabitId,
-        ...mutationData,
-      });
+      updateHabitMutation.mutate({ id: editingHabitId, ...mutationData });
     } else {
       createHabitMutation.mutate(mutationData);
     }
   };
-
   const handleDeleteHabit = () => {
-    if (editingHabitId) {
-      deleteHabitMutation.mutate({ id: editingHabitId });
-    }
+    if (editingHabitId) deleteHabitMutation.mutate({ id: editingHabitId });
   };
 
-  // Get initial data for editing
   const initialFormData = useMemo(() => {
     if (!editingHabit) return undefined;
     return {
@@ -139,8 +139,6 @@ export default function HabitsPage() {
       <header className="flex items-center justify-between border-b bg-card px-4 py-3">
         <div className="flex items-center gap-4">
           <h1 className="text-lg font-semibold">Habitudes</h1>
-
-          {/* Search */}
           <div className="relative hidden md:block">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
@@ -153,6 +151,7 @@ export default function HabitsPage() {
               <button
                 onClick={() => setFilter("search", "")}
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                aria-label="Effacer la recherche"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -167,86 +166,78 @@ export default function HabitsPage() {
       </header>
 
       {/* Content */}
-      <div className="flex-1 overflow-auto p-4">
-        {/* Stats cards */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-          <div className="rounded-lg border bg-card p-4">
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-green-100 text-green-600">
-                <Target className="h-5 w-5" />
-              </div>
-              <div>
-                <p className="text-2xl font-bold">
-                  {stats.completed}/{stats.total}
-                </p>
-                <p className="text-sm text-muted-foreground">Complétées aujourd'hui</p>
-              </div>
-            </div>
+      <div className="flex-1 overflow-auto p-4 md:p-6">
+        <div className="mx-auto max-w-5xl space-y-6">
+          {/* Stat cards (real) */}
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <StatCard
+              icon={Target}
+              tone="text-green-500 bg-green-500/10"
+              value={`${stats.completed}/${stats.total}`}
+              label="Aujourd'hui"
+            />
+            <StatCard
+              icon={Flame}
+              tone="text-orange-500 bg-orange-500/10"
+              value={`${stats.totalStreak}`}
+              label="Série combinée"
+            />
+            <StatCard
+              icon={Calendar}
+              tone="text-blue-500 bg-blue-500/10"
+              value={`${stats.todayPct}%`}
+              label="Taux du jour"
+            />
+            <StatCard
+              icon={CalendarCheck}
+              tone="text-primary bg-primary/10"
+              value={`${stats.weekPct}%`}
+              label="7 derniers jours"
+            />
           </div>
 
-          <div className="rounded-lg border bg-card p-4">
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-orange-100 text-orange-600">
-                <Flame className="h-5 w-5" />
-              </div>
-              <div>
-                <p className="text-2xl font-bold">{stats.totalStreak}</p>
-                <p className="text-sm text-muted-foreground">Jours de série combinés</p>
-              </div>
-            </div>
-          </div>
-
-          <div className="rounded-lg border bg-card p-4">
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-100 text-blue-600">
-                <Calendar className="h-5 w-5" />
-              </div>
-              <div>
-                <p className="text-2xl font-bold">
-                  {stats.total > 0 ? Math.round((stats.completed / stats.total) * 100) : 0}%
-                </p>
-                <p className="text-sm text-muted-foreground">Taux de complétion</p>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Date display */}
-        <div className="mb-4">
-          <h2 className="text-lg font-medium">
+          {/* Date */}
+          <h2 className="text-base font-medium capitalize">
             {format(new Date(), "EEEE d MMMM", { locale: fr })}
           </h2>
-        </div>
 
-        {/* Habits list */}
-        {habits.length === 0 ? (
-          <div className="flex-1 flex items-center justify-center p-8">
-            <div className="text-center text-muted-foreground">
-              <div className="rounded-full bg-muted p-4 mb-4 inline-block">
-                <Flame className="h-8 w-8" />
-              </div>
-              <p className="text-lg font-medium">Aucune habitude</p>
-              <p className="text-sm mt-1">Créez votre première habitude pour commencer</p>
-              <Button onClick={handleCreateHabit} className="mt-4">
-                Créer une habitude
-              </Button>
+          {/* Habits grid with loading / empty / error */}
+          {habitsQuery.isPending ? (
+            <StateView kind="loading" rows={4} className="[&_.skeleton]:h-20" />
+          ) : habitsQuery.isError ? (
+            <StateView kind="error" onRetry={() => habitsQuery.refetch()} />
+          ) : habits.length === 0 ? (
+            <EmptyState
+              icon={Flame}
+              title={filters.search ? "Aucune habitude trouvée" : "Aucune habitude"}
+              description={
+                filters.search
+                  ? "Essayez un autre terme de recherche."
+                  : "Créez votre première habitude pour commencer à suivre vos rituels."
+              }
+              action={
+                filters.search
+                  ? undefined
+                  : { label: "Créer une habitude", onClick: handleCreateHabit, icon: Plus }
+              }
+            />
+          ) : (
+            <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+              {habits.map((habit) => (
+                <HabitCard
+                  key={habit.id}
+                  habit={habit}
+                  completedToday={habit.completedToday}
+                  todayCount={habit.todayCount}
+                  last7Days={heatmapByHabit.get(habit.id)}
+                  onToggle={handleToggleHabit}
+                  onEdit={handleEditHabit}
+                  onDelete={(id) => deleteHabitMutation.mutate({ id })}
+                />
+              ))}
             </div>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {habits.map((habit) => (
-              <HabitCard
-                key={habit.id}
-                habit={habit}
-                completedToday={habit.completedToday}
-                todayCount={habit.todayCount}
-                onToggle={handleToggleHabit}
-                onEdit={handleEditHabit}
-                onDelete={(id) => deleteHabitMutation.mutate({ id })}
-              />
-            ))}
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {/* Habit Modal */}
@@ -261,6 +252,32 @@ export default function HabitsPage() {
         isLoading={createHabitMutation.isPending || updateHabitMutation.isPending}
         mode={editingHabitId ? "edit" : "create"}
       />
+    </div>
+  );
+}
+
+function StatCard({
+  icon: Icon,
+  tone,
+  value,
+  label,
+}: {
+  icon: React.ElementType;
+  tone: string;
+  value: string;
+  label: string;
+}) {
+  return (
+    <div className="rounded-xl border bg-card p-4">
+      <div className="flex items-center gap-3">
+        <div className={`flex h-10 w-10 items-center justify-center rounded-full ${tone}`}>
+          <Icon className="h-5 w-5" />
+        </div>
+        <div>
+          <p className="text-2xl font-bold tabular-nums">{value}</p>
+          <p className="text-xs text-muted-foreground">{label}</p>
+        </div>
+      </div>
     </div>
   );
 }

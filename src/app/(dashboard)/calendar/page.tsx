@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useMemo, useCallback, useRef } from "react";
-import { ChevronLeft, ChevronRight, Plus, List, PanelLeftClose, PanelLeft, PanelRightClose, PanelRight, Clock, BarChart3, Eye } from "lucide-react";
+import { useState, useMemo, useCallback, useRef, useEffect } from "react";
+import { ChevronLeft, ChevronRight, Plus, List, PanelLeftClose, PanelLeft, PanelRightClose, PanelRight, Clock, BarChart3, Eye, Loader2, CalendarX } from "lucide-react";
 import { format, addHours, setHours, setMinutes, addMinutes } from "date-fns";
 import { fr } from "date-fns/locale";
 import { toast } from "sonner";
@@ -24,6 +24,8 @@ import { useLayoutStore } from "@/stores/layout.store";
 import { cn } from "@/shared/lib/utils";
 import { Button } from "@/shared/components/ui/Button";
 import { ResizableHandle } from "@/shared/components/layout/ResizableHandle";
+import { ErrorState, EmptyState } from "@/shared/components/feedback";
+import { Modal } from "@/shared/components/ui/Modal";
 
 // Calendar components
 import { WeekView, DayView, MonthView, AgendaView, TimelineView, WorkloadView, CalendarSidebar, UnscheduledTasksSidebar } from "@/features/calendar/components/calendar";
@@ -61,9 +63,6 @@ export default function CalendarPage() {
     navigatePrev,
     navigateNext,
     navigateToday,
-    visibleCalendarIds,
-    toggleCalendarVisibility,
-    showOnlyCalendar,
     getViewRange,
   } = useCalendarStore();
 
@@ -81,6 +80,31 @@ export default function CalendarPage() {
 
   // State for new event
   const [newEventData, setNewEventData] = useState<Partial<EventFormData>>({});
+  // editingEventId holds the MASTER event id (real DB id). editingOccurrence is
+  // non-null only when editing a recurring INSTANCE (its start = occurrence date).
+  const [editingEventId, setEditingEventId] = useState<string | null>(null);
+  const [editingOccurrence, setEditingOccurrence] = useState<Date | null>(null);
+  // Pending recurring action awaiting a scope choice (this / following / all).
+  const [pendingScope, setPendingScope] = useState<
+    | {
+        kind: "update" | "delete" | "move";
+        masterId: string;
+        occurrenceDate: Date;
+        payload?: {
+          title?: string;
+          description?: string;
+          location?: string;
+          startAt?: Date;
+          endAt?: Date;
+          isAllDay?: boolean;
+          calendarId?: string;
+          color?: string;
+          reminderMinutes?: number[];
+          rrule?: string;
+        };
+      }
+    | null
+  >(null);
 
   // State for task detail modal (Focus/Pomodoro mode)
   const [detailTask, setDetailTask] = useState<{
@@ -202,16 +226,42 @@ export default function CalendarPage() {
   // Get date range for fetching events
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const viewRange = useMemo(() => getViewRange(), [currentDate, viewType]);
+  const utils = trpc.useUtils();
 
-  // Fetch events
-  const { data: eventsData, refetch: refetchEvents } = trpc.event.list.useQuery({
-    startDate: viewRange.start,
-    endDate: viewRange.end,
-    calendarIds: visibleCalendarIds.length > 0 ? visibleCalendarIds : undefined,
+  // Query input shared by the events query AND the optimistic move/resize cache
+  // writes (they must target the exact same cache entry).
+  const eventQueryInput = useMemo(
+    () => ({
+      startDate: viewRange.start,
+      endDate: viewRange.end,
+      // Visibility is server-persisted (calendar.isVisible via toggleVisibility);
+      // filter events to the currently-visible calendars.
+      calendarIds: calendarsData
+        ? calendarsData.filter((c) => c.isVisible).map((c) => c.id)
+        : undefined,
+    }),
+    [viewRange, calendarsData]
+  );
+
+  // Fetch events. placeholderData keeps the previous range visible while a new
+  // range loads, so navigating dates/views never flashes an empty grid.
+  const {
+    data: eventsData,
+    refetch: refetchEvents,
+    isError: eventsError,
+    isLoading: eventsLoading,
+    isFetching: eventsFetching,
+  } = trpc.event.list.useQuery(eventQueryInput, {
+    placeholderData: (prev) => prev,
   });
 
   // Fetch unscheduled tasks
   const { refetch: refetchTasks } = trpc.task.getUnscheduled.useQuery();
+
+  // Persist calendar visibility server-side.
+  const toggleVisibilityMutation = trpc.calendar.toggleVisibility.useMutation({
+    onSuccess: () => refetchCalendars(),
+  });
 
   // Create event mutation
   const createEventMutation = trpc.event.create.useMutation({
@@ -232,6 +282,8 @@ export default function CalendarPage() {
     onSuccess: () => {
       refetchEvents();
       closeEventModal();
+      setEditingEventId(null);
+      setEditingOccurrence(null);
     },
     onError: (error) => {
       toast.error("Erreur lors de la modification", {
@@ -240,11 +292,42 @@ export default function CalendarPage() {
     },
   });
 
+  // Delete event mutation
+  const deleteEventMutation = trpc.event.delete.useMutation({
+    onSuccess: () => {
+      refetchEvents();
+      closeEventModal();
+      setEditingEventId(null);
+      setEditingOccurrence(null);
+      toast.success("Événement supprimé");
+    },
+    onError: (error) => {
+      toast.error("Erreur lors de la suppression", { description: error.message });
+    },
+  });
+
+  // Full event for edit — supplies fields absent from the list payload
+  // (reminderMinutes) so editing never silently drops reminders.
+  const editingEventQuery = trpc.event.get.useQuery(
+    { id: editingEventId ?? "" },
+    { enabled: !!editingEventId }
+  );
+  useEffect(() => {
+    const full = editingEventQuery.data;
+    if (!full || full.id !== editingEventId) return;
+    setNewEventData((prev) => ({
+      ...prev,
+      reminderMinutes: full.reminderMinutes ?? [15],
+    }));
+  }, [editingEventQuery.data, editingEventId]);
+
   // Schedule task mutation (time blocking)
   const scheduleTaskMutation = trpc.task.scheduleTask.useMutation({
     onSuccess: () => {
       refetchEvents();
       refetchTasks();
+      // Broad invalidation so task.list / getUnscheduled refresh everywhere.
+      utils.task.invalidate();
       toast.success("Tache planifiee");
     },
     onError: (error) => {
@@ -301,12 +384,12 @@ export default function CalendarPage() {
       id: cal.id,
       name: cal.name,
       color: cal.color,
-      isVisible: visibleCalendarIds.length === 0 || visibleCalendarIds.includes(cal.id),
+      isVisible: cal.isVisible,
       provider: cal.provider,
       isDefault: cal.isDefault,
       sectionId: cal.sectionId,
     }));
-  }, [calendarsData, visibleCalendarIds]);
+  }, [calendarsData]);
 
   // Transform sections for sidebar
   const sections: CalendarSection[] = useMemo(() => {
@@ -461,20 +544,26 @@ export default function CalendarPage() {
     openEventModal("create");
   };
 
-  // Handle event click - open TaskDetailModal for task events
+  // Handle event click — open the EventModal in edit mode, prefilled from the
+  // real event (found in the already-loaded event list). event.update on submit.
   const handleEventClick = (event: CalendarEvent) => {
-    // Open the task detail modal for focus/pomodoro mode
-    setDetailTask({
-      id: event.id,
-      title: event.title,
-      description: undefined,
-      channel: event.calendar?.name || "work",
-      plannedDuration: event.endAt && event.startAt
-        ? Math.round((event.endAt.getTime() - event.startAt.getTime()) / 60000)
-        : undefined,
-      dueAt: event.endAt,
-      startAt: event.startAt,
+    const raw = eventsData?.find((e) => e.id === event.id);
+    if (!raw) return;
+    setNewEventData({
+      title: raw.title,
+      description: raw.description ?? "",
+      location: raw.location ?? "",
+      startAt: new Date(raw.startAt),
+      endAt: new Date(raw.endAt),
+      isAllDay: raw.isAllDay,
+      calendarId: raw.calendarId,
+      color: raw.color ?? undefined,
+      rrule: raw.rrule ?? undefined,
     });
+    // Operate on the master id; track the occurrence date for recurring instances.
+    setEditingEventId(raw.originalEventId ?? raw.id);
+    setEditingOccurrence(raw.isRecurrenceInstance ? new Date(raw.startAt) : null);
+    openEventModal("edit");
   };
 
   // Task detail modal handlers
@@ -511,22 +600,88 @@ export default function CalendarPage() {
     setViewType("day");
   };
 
-  // Handle event move (drag & drop)
-  const handleEventMove = (event: CalendarEvent, newStart: Date, newEnd: Date) => {
-    updateEventMutation.mutate({
-      id: event.id,
-      startAt: newStart,
-      endAt: newEnd,
-    });
+  // --- Conflict detection (client-side, non-blocking warning) ---
+  const findConflict = useCallback(
+    (startAt: Date, endAt: Date, ignoreId?: string) =>
+      events.find(
+        (e) =>
+          e.id !== ignoreId &&
+          !e.isAllDay &&
+          startAt < e.endAt &&
+          endAt > e.startAt
+      ),
+    [events]
+  );
+  const warnOverlap = useCallback(
+    (startAt: Date, endAt: Date, ignoreId?: string) => {
+      const c = findConflict(startAt, endAt, ignoreId);
+      if (c) toast.warning(`Chevauchement avec « ${c.title} »`);
+    },
+    [findConflict]
+  );
+
+  // Apply new times to an event with an OPTIMISTIC cache write + rollback on
+  // error. The block stays at the dropped/resized position instantly; the shared
+  // updateEventMutation.onSuccess refetch then reconciles with server truth.
+  const MIN_EVENT_MINUTES = 15;
+  const applyEventTimes = useCallback(
+    (event: CalendarEvent, startAt: Date, endAt: Date) => {
+      utils.event.list.cancel(eventQueryInput);
+      const previous = utils.event.list.getData(eventQueryInput);
+      utils.event.list.setData(eventQueryInput, (old) =>
+        old?.map((e) =>
+          e.id === event.id ? { ...e, startAt, endAt } : e
+        )
+      );
+      updateEventMutation.mutate(
+        { id: event.id, startAt, endAt },
+        {
+          onError: () => {
+            // Roll back the optimistic write (hook onError shows the toast).
+            if (previous) utils.event.list.setData(eventQueryInput, previous);
+          },
+        }
+      );
+    },
+    [utils, eventQueryInput, updateEventMutation]
+  );
+
+  // A recurring instance drag/resize must ask for scope, never silently change
+  // the whole series. Returns true if the action was intercepted.
+  const promptScopeForRecurring = (
+    event: CalendarEvent,
+    startAt: Date,
+    endAt: Date
+  ): boolean => {
+    const raw = eventsData?.find((e) => e.id === event.id);
+    if (raw?.isRecurrenceInstance && raw.originalEventId) {
+      setPendingScope({
+        kind: "move",
+        masterId: raw.originalEventId,
+        occurrenceDate: new Date(raw.startAt),
+        payload: { startAt, endAt },
+      });
+      return true;
+    }
+    return false;
   };
 
-  // Handle event resize
+  // Handle event move (drag & drop)
+  const handleEventMove = (event: CalendarEvent, newStart: Date, newEnd: Date) => {
+    if (promptScopeForRecurring(event, newStart, newEnd)) return;
+    if (!event.isAllDay) warnOverlap(newStart, newEnd, event.id);
+    applyEventTimes(event, newStart, newEnd);
+  };
+
+  // Handle event resize — enforce a minimum duration.
   const handleEventResize = (event: CalendarEvent, newStart: Date, newEnd: Date) => {
-    updateEventMutation.mutate({
-      id: event.id,
-      startAt: newStart,
-      endAt: newEnd,
-    });
+    let end = newEnd;
+    if (end.getTime() - newStart.getTime() < MIN_EVENT_MINUTES * 60_000) {
+      end = new Date(newStart.getTime() + MIN_EVENT_MINUTES * 60_000);
+    }
+    if (promptScopeForRecurring(event, newStart, end)) return;
+    if (!event.isAllDay) warnOverlap(newStart, end, event.id);
+    applyEventTimes(event, newStart, end);
   };
 
   // Handle task drop on calendar (time blocking)
@@ -553,33 +708,94 @@ export default function CalendarPage() {
     openEventModal("create");
   };
 
-  // Handle submit event form
+  // Handle submit event form (create or edit)
   const handleSubmitEvent = (data: EventFormData) => {
-    if (eventModalMode === "create") {
-      createEventMutation.mutate({
-        title: data.title,
-        description: data.description,
-        location: data.location,
-        startAt: data.startAt,
-        endAt: data.endAt,
-        isAllDay: data.isAllDay,
-        calendarId: data.calendarId,
-        color: data.color,
-        reminderMinutes: data.reminderMinutes,
-        rrule: data.rrule,
+    const payload = {
+      title: data.title,
+      description: data.description,
+      location: data.location,
+      startAt: data.startAt,
+      endAt: data.endAt,
+      isAllDay: data.isAllDay,
+      calendarId: data.calendarId,
+      color: data.color,
+      reminderMinutes: data.reminderMinutes,
+      rrule: data.rrule,
+    };
+    if (!payload.isAllDay && !editingOccurrence) {
+      warnOverlap(payload.startAt, payload.endAt, editingEventId ?? undefined);
+    }
+
+    if (eventModalMode === "edit" && editingEventId) {
+      if (editingOccurrence) {
+        // Recurring instance → choose scope before applying.
+        setPendingScope({
+          kind: "update",
+          masterId: editingEventId,
+          occurrenceDate: editingOccurrence,
+          payload,
+        });
+      } else {
+        updateEventMutation.mutate({ id: editingEventId, ...payload });
+      }
+    } else {
+      createEventMutation.mutate(payload);
+    }
+  };
+
+  // Delete the event currently being edited (recurring instance → scope prompt)
+  const handleDeleteEvent = () => {
+    if (!editingEventId) return;
+    if (editingOccurrence) {
+      setPendingScope({
+        kind: "delete",
+        masterId: editingEventId,
+        occurrenceDate: editingOccurrence,
+      });
+      closeEventModal();
+    } else {
+      deleteEventMutation.mutate({ id: editingEventId });
+    }
+  };
+
+  // Execute a pending recurring action with the chosen scope.
+  const executeScope = (scope: "single" | "this_and_future" | "all") => {
+    const p = pendingScope;
+    setPendingScope(null);
+    if (!p) return;
+    if (p.kind === "delete") {
+      deleteEventMutation.mutate({
+        id: p.masterId,
+        deleteType: scope,
+        occurrenceDate: p.occurrenceDate,
+      });
+    } else {
+      // "update" and "move" both apply through event.update with a scope.
+      updateEventMutation.mutate({
+        id: p.masterId,
+        updateScope: scope,
+        occurrenceDate: p.occurrenceDate,
+        ...(p.payload ?? {}),
       });
     }
   };
 
   // Handle toggle calendar visibility
   const handleToggleCalendar = (calendarId: string) => {
-    toggleCalendarVisibility(calendarId);
+    toggleVisibilityMutation.mutate({ id: calendarId });
   };
 
-  // Handle show only this calendar
+  // Show only this calendar (or, if it's already the only visible one, show all).
+  // Implemented via server toggles since there is no "set visibility" procedure.
   const handleShowOnlyThisCalendar = (calendarId: string) => {
-    const allCalendarIds = calendars.map((c) => c.id);
-    showOnlyCalendar(calendarId, allCalendarIds);
+    const visible = calendars.filter((c) => c.isVisible);
+    const isOnlyThis = visible.length === 1 && visible[0].id === calendarId;
+    for (const cal of calendars) {
+      const shouldBeVisible = isOnlyThis ? true : cal.id === calendarId;
+      if (cal.isVisible !== shouldBeVisible) {
+        toggleVisibilityMutation.mutate({ id: cal.id });
+      }
+    }
   };
 
   // Global drag start handler
@@ -923,9 +1139,39 @@ export default function CalendarPage() {
             </div>
           </header>
 
-          {/* Calendar Grid */}
-          <div className="flex-1 overflow-hidden min-h-0">
-            {renderView()}
+          {/* Calendar Grid — with loading / empty / error states */}
+          <div className="relative flex-1 overflow-hidden min-h-0">
+            {/* Subtle background-refresh indicator (never hides the grid) */}
+            {eventsFetching && !eventsError && (
+              <div className="absolute inset-x-0 top-0 z-10 h-0.5 animate-pulse bg-primary/50" />
+            )}
+            {eventsError ? (
+              <div className="flex h-full items-center justify-center">
+                <ErrorState
+                  onRetry={() => refetchEvents()}
+                  description="Impossible de charger les événements du calendrier."
+                />
+              </div>
+            ) : eventsLoading && !eventsData ? (
+              <div className="flex h-full items-center justify-center">
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Chargement du calendrier…
+                </div>
+              </div>
+            ) : events.length === 0 &&
+              (viewType === "agenda" || viewType === "timeline" || viewType === "workload") ? (
+              <div className="flex h-full items-center justify-center">
+                <EmptyState
+                  icon={CalendarX}
+                  title="Aucun événement"
+                  description="Aucun événement planifié sur cette période."
+                  action={{ label: "Nouvel événement", onClick: handleCreateEvent, icon: Plus }}
+                />
+              </div>
+            ) : (
+              renderView()
+            )}
           </div>
           </div>
         </Panel>
@@ -958,14 +1204,61 @@ export default function CalendarPage() {
       <EventModal
         open={eventModalOpen}
         onOpenChange={(open) => {
-          if (!open) closeEventModal();
+          if (!open) {
+            closeEventModal();
+            setEditingEventId(null);
+            setEditingOccurrence(null);
+          }
         }}
         initialData={newEventData}
         calendars={calendarOptions}
         onSubmit={handleSubmitEvent}
-        isLoading={createEventMutation.isPending}
+        onDelete={eventModalMode === "edit" ? handleDeleteEvent : undefined}
+        isLoading={
+          createEventMutation.isPending ||
+          updateEventMutation.isPending ||
+          deleteEventMutation.isPending
+        }
         mode={eventModalMode}
       />
+
+      {/* Recurring-event scope prompt (this / following / all) */}
+      <Modal
+        open={!!pendingScope}
+        onOpenChange={(open) => {
+          if (!open) setPendingScope(null);
+        }}
+        title={
+          pendingScope?.kind === "delete"
+            ? "Supprimer l'événement récurrent"
+            : "Modifier l'événement récurrent"
+        }
+        className="max-w-sm"
+      >
+        <div className="space-y-3">
+          <p className="text-sm text-muted-foreground">
+            Cette action concerne un événement récurrent. Que souhaitez-vous
+            appliquer&nbsp;?
+          </p>
+          <div className="flex flex-col gap-2">
+            <Button variant="outline" onClick={() => executeScope("single")}>
+              Cet événement
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => executeScope("this_and_future")}
+            >
+              Cet événement et les suivants
+            </Button>
+            <Button variant="outline" onClick={() => executeScope("all")}>
+              Toute la série
+            </Button>
+            <Button variant="ghost" onClick={() => setPendingScope(null)}>
+              Annuler
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       {/* Task Detail Modal (Focus/Pomodoro mode) */}
       {detailTask && (

@@ -1173,6 +1173,13 @@ model UserPreferences {
   planningTime          String   @default("morning") // morning or evening
   dailyWorkHours        Int      @default(8) // hours per day
 
+  // Onboarding answers (Wave 7.3) — all optional/defaulted for existing accounts
+  role              String? // freelancer | manager | student | other
+  referralSource    String? // how the user heard about us
+  goals             String[] @default([]) // selected goal ids
+  selectedCalendars String[] @default([]) // external calendar ids chosen to display
+  recurringTasks    Json? // [{ id, title, emoji, duration }] chosen during onboarding
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
