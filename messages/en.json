@@ -239,7 +239,9 @@
       "billing_label": "Subscription",
       "billing_desc": "Plan, usage, billing and changing your plan.",
       "privacy_label": "Privacy & data",
-      "privacy_desc": "Export, connected apps, access log and sessions."
+      "privacy_desc": "Export, connected apps, access log and sessions.",
+      "academy_label": "DPM Academy",
+      "academy_desc": "Master DPM through short lessons paired with real actions — earn XP and badges."
     },
     "personas": {
       "title": "Use cases",

@@ -32,6 +32,7 @@ import { SettingCard } from "@/features/settings/components/primitives";
 
 // Structure lives in code (icons + REAL routes); all copy comes from i18n.
 const GUIDES: { id: string; href: string; icon: LucideIcon }[] = [
+  { id: "academy", href: "/academy", icon: GraduationCap },
   { id: "calendar", href: "/calendar", icon: Calendar },
   { id: "tasks", href: "/tasks", icon: ListTodo },
   { id: "planner", href: "/planner", icon: CalendarClock },

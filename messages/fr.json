@@ -239,7 +239,9 @@
       "billing_label": "Abonnement",
       "billing_desc": "Plan, utilisation, facturation et changement d'offre.",
       "privacy_label": "Confidentialité & données",
-      "privacy_desc": "Export, applications connectées, journal d'accès et sessions."
+      "privacy_desc": "Export, applications connectées, journal d'accès et sessions.",
+      "academy_label": "DPM Academy",
+      "academy_desc": "Maîtrisez DPM via de courtes leçons associées à de vraies actions — gagnez XP et badges."
     },
     "personas": {
       "title": "Cas d'usage",

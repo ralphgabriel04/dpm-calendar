@@ -248,6 +248,34 @@ export const academyRouter = createTRPCRouter({
     xpByLevel: XP_BY_LEVEL,
     totalXp: TOTAL_XP,
   })),
+
+  /** Guided-tour completion — persisted to the backend (UserPreferences.toursSeen),
+   *  never localStorage. Also logs a tour.completed LearningEvent. */
+  getToursSeen: protectedProcedure.query(async ({ ctx }) => {
+    const p = await ctx.db.userPreferences.findUnique({
+      where: { userId: ctx.session.user.id },
+      select: { toursSeen: true },
+    });
+    return p?.toursSeen ?? [];
+  }),
+
+  markTourSeen: protectedMutationProcedure
+    .input(z.object({ tourId: z.string().min(1).max(64) }))
+    .mutation(async ({ ctx, input }) => {
+      const userId = ctx.session.user.id;
+      const p = await ctx.db.userPreferences.findUnique({ where: { userId }, select: { toursSeen: true } });
+      const seen = new Set(p?.toursSeen ?? []);
+      if (!seen.has(input.tourId)) {
+        seen.add(input.tourId);
+        await ctx.db.userPreferences.upsert({
+          where: { userId },
+          update: { toursSeen: Array.from(seen), updatedAt: new Date() },
+          create: { userId, toursSeen: Array.from(seen) },
+        });
+        await emitLearningEvent(ctx.db, userId, "tour.completed", { metadata: { tourId: input.tourId } });
+      }
+      return { ok: true };
+    }),
 });
 
 async function requireModule(db: Parameters<typeof completeModule>[0], slug: string) {
