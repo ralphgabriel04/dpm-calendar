@@ -1762,6 +1762,8 @@
       "no_automation": "Une automatisation simple pourrait protéger votre temps de focus sans effort.",
       "no_habit": "Commencez une petite habitude que vous pouvez vraiment tenir.",
       "next_step": "Votre meilleure prochaine étape pour progresser."
-    }
+    },
+    "learnThisFeature": "Apprendre cette fonctionnalité",
+    "coachDismiss": "Ignorer"
   }
 }

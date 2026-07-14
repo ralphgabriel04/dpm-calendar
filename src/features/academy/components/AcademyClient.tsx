@@ -39,6 +39,16 @@ export function AcademyClient() {
   const [openSlug, setOpenSlug] = useState<string | null>(null);
   const [levelFilter, setLevelFilter] = useState<"ALL" | "BEGINNER" | "INTERMEDIATE" | "ADVANCED">("ALL");
 
+  // Deep-link from the contextual coach: /academy?module=<slug> auto-opens it.
+  useEffect(() => {
+    try {
+      const m = new URLSearchParams(window.location.search).get("module");
+      if (m && ACADEMY_MODULE_BY_SLUG[m]) setOpenSlug(m);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
   const invalidate = () => {
     void utils.academy.listModules.invalidate();
     void utils.academy.getProgress.invalidate();

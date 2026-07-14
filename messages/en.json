@@ -1762,6 +1762,8 @@
       "no_automation": "A simple automation could protect your focus time without any effort.",
       "no_habit": "Start one small habit you can actually keep.",
       "next_step": "Your next best step to keep your mastery growing."
-    }
+    },
+    "learnThisFeature": "Learn this feature",
+    "coachDismiss": "Dismiss"
   }
 }

@@ -8,6 +8,7 @@ import { MobileNav } from "./MobileNav";
 import { LazyRightSidebar } from "./LazyRightSidebar";
 import { CreateModalHost } from "./CreateModalHost";
 import { SyncStatus, useAutoSync } from "@/features/sync";
+import { AcademyCoach } from "@/features/academy/components/AcademyCoach";
 
 interface DashboardClientProps {
   children: React.ReactNode;
@@ -60,6 +61,9 @@ export function DashboardClient({ children }: DashboardClientProps) {
 
         {/* Global creation surface (⌘K / FAB / sidebar +) */}
         <CreateModalHost />
+
+        {/* Contextual "Learn this feature" coach */}
+        <AcademyCoach />
       </div>
     );
   }
@@ -79,6 +83,9 @@ export function DashboardClient({ children }: DashboardClientProps) {
 
       {/* Global creation surface (⌘K / sidebar +) */}
       <CreateModalHost />
+
+      {/* Contextual "Learn this feature" coach */}
+      <AcademyCoach />
     </div>
   );
 }
