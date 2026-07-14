@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { createTRPCRouter } from "@/infrastructure/trpc/context";
 import { protectedProcedure } from "@/infrastructure/trpc/procedures";
+import { emitLearningEvent } from "@/features/academy/server/learningEvents";
 import { TRPCError } from "@trpc/server";
 import { expandRecurringEvents, type RecurringEvent } from "@/lib/calendar/recurrence";
 import { rruleWithUntil, instantBefore } from "@/lib/calendar/recurrence-ops";
@@ -175,6 +176,8 @@ export const eventRouter = createTRPCRouter({
           syncStatus: calendar.provider === "LOCAL" ? "SYNCED" : "PENDING_PUSH",
         },
       });
+
+      await emitLearningEvent(ctx.db, ctx.session.user.id, "calendar.event_created", { entityType: "event", entityId: event.id });
 
       return event;
     }),

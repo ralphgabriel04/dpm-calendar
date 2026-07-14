@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { createTRPCRouter } from "@/infrastructure/trpc/context";
 import { protectedProcedure } from "@/infrastructure/trpc/procedures";
+import { emitLearningEvent } from "@/features/academy/server/learningEvents";
 import { TRPCError } from "@trpc/server";
 
 // Helpers for daily priority cap enforcement
@@ -214,13 +215,15 @@ export const taskRouter = createTRPCRouter({
         _max: { position: true },
       });
 
-      return ctx.db.task.create({
+      const createdTask = await ctx.db.task.create({
         data: {
           ...input,
           userId: ctx.session.user.id,
           position: (maxPosition._max.position || 0) + 1,
         },
       });
+      await emitLearningEvent(ctx.db, ctx.session.user.id, "task.created", { entityType: "task", entityId: createdTask.id });
+      return createdTask;
     }),
 
   // Update task

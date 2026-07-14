@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { createTRPCRouter } from "@/infrastructure/trpc/context";
 import { protectedProcedure } from "@/infrastructure/trpc/procedures";
+import { emitLearningEvent } from "@/features/academy/server/learningEvents";
 import { TRPCError } from "@trpc/server";
 
 export const goalRouter = createTRPCRouter({
@@ -72,12 +73,14 @@ export const goalRouter = createTRPCRouter({
       })
     )
     .mutation(async ({ ctx, input }) => {
-      return ctx.db.goal.create({
+      const createdGoal = await ctx.db.goal.create({
         data: {
           ...input,
           userId: ctx.session.user.id,
         },
       });
+      await emitLearningEvent(ctx.db, ctx.session.user.id, "goal.created", { entityType: "goal", entityId: createdGoal.id });
+      return createdGoal;
     }),
 
   // Update goal

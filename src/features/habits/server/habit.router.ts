@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { createTRPCRouter } from "@/infrastructure/trpc/context";
 import { protectedProcedure } from "@/infrastructure/trpc/procedures";
+import { emitLearningEvent } from "@/features/academy/server/learningEvents";
 import { TRPCError } from "@trpc/server";
 import { startOfDay, subDays, eachDayOfInterval, format } from "date-fns";
 import type { PrismaClient } from "@prisma/client";
@@ -75,12 +76,17 @@ export const habitRouter = createTRPCRouter({
       })
     )
     .mutation(async ({ ctx, input }) => {
-      return ctx.db.habit.create({
+      const createdHabit = await ctx.db.habit.create({
         data: {
           ...input,
           userId: ctx.session.user.id,
         },
       });
+      await emitLearningEvent(ctx.db, ctx.session.user.id, "habit.created", { entityType: "habit", entityId: createdHabit.id });
+      if (createdHabit.goalId) {
+        await emitLearningEvent(ctx.db, ctx.session.user.id, "goal.linked", { entityType: "habit", entityId: createdHabit.id, metadata: { goalId: createdHabit.goalId } });
+      }
+      return createdHabit;
     }),
 
   // Update habit
@@ -189,6 +195,11 @@ export const habitRouter = createTRPCRouter({
 
       // Update streak
       await updateStreak(ctx.db, input.habitId);
+
+      // Academy: checking a habit off is a real "habit.checked" action.
+      if (input.completed) {
+        await emitLearningEvent(ctx.db, ctx.session.user.id, "habit.checked", { entityType: "habit", entityId: input.habitId });
+      }
 
       return log;
     }),

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { createTRPCRouter } from "@/infrastructure/trpc/context";
 import { protectedProcedure } from "@/infrastructure/trpc/procedures";
+import { emitLearningEvent } from "@/features/academy/server/learningEvents";
 import { TRPCError } from "@trpc/server";
 import { startOfDay } from "date-fns";
 
@@ -73,7 +74,7 @@ export const journalRouter = createTRPCRouter({
         });
       }
 
-      return ctx.db.journalEntry.create({
+      const createdEntry = await ctx.db.journalEntry.create({
         data: {
           userId: ctx.session.user.id,
           date: dateOnly,
@@ -83,6 +84,10 @@ export const journalRouter = createTRPCRouter({
           tags: input.tags ?? [],
         },
       });
+      // Academy: a new journal entry is a real "journal.quick_created" action.
+      // (evening/weekly_review events wire in when the journal gains entry types.)
+      await emitLearningEvent(ctx.db, ctx.session.user.id, "journal.quick_created", { entityType: "journalEntry", entityId: createdEntry.id });
+      return createdEntry;
     }),
 
   // Delete entry

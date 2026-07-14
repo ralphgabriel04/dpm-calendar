@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { createTRPCRouter } from "@/infrastructure/trpc/context";
 import { protectedProcedure } from "@/infrastructure/trpc/procedures";
+import { emitLearningEvent } from "@/features/academy/server/learningEvents";
 import { TRPCError } from "@trpc/server";
 
 const conditionSchema = z.object({
@@ -77,7 +78,7 @@ export const ruleRouter = createTRPCRouter({
       })
     )
     .mutation(async ({ ctx, input }) => {
-      return ctx.db.rule.create({
+      const createdRule = await ctx.db.rule.create({
         data: {
           ...input,
           userId: ctx.session.user.id,
@@ -85,6 +86,8 @@ export const ruleRouter = createTRPCRouter({
           actions: input.actions as object,
         },
       });
+      await emitLearningEvent(ctx.db, ctx.session.user.id, "automation.created", { entityType: "rule", entityId: createdRule.id });
+      return createdRule;
     }),
 
   // Update rule
