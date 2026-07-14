@@ -29,6 +29,8 @@ import { spacesRouter } from "@/features/spaces/server/space.router";
 import { integrationRouter } from "@/features/integrations/server/integration.router";
 import { billingRouter } from "@/features/billing/server/billing.router";
 import { privacyRouter } from "@/features/privacy/server/privacy.router";
+import { academyRouter } from "@/features/academy/server/academy.router";
+import { musicRouter } from "@/features/music/server/music.router";
 
 /**
  * This is the primary router for your server.
@@ -95,6 +97,10 @@ export const appRouter = createTRPCRouter({
 
   // Privacy & account security (connected accounts, access log, sessions)
   privacy: privacyRouter,
+
+  // DPM Academy (learning layer) + Focus Music preferences
+  academy: academyRouter,
+  music: musicRouter,
 });
 
 // export type definition of API
