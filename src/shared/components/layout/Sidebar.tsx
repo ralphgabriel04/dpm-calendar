@@ -33,6 +33,7 @@ import {
   RefreshCw,
   Sparkles,
   Users,
+  GraduationCap,
 } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
 import { useUIStore } from "@/stores/ui.store";
@@ -141,6 +142,7 @@ const navSections: NavSection[] = [
     items: [
       { label: "Plan & Billing", href: "/billing", icon: CreditCard },
       { nameKey: "settings", href: "/settings", icon: Settings },
+      { label: "DPM Academy", href: "/academy", icon: GraduationCap },
       { label: "Ressources & aide", href: "/resources", icon: LifeBuoy },
     ],
   },
