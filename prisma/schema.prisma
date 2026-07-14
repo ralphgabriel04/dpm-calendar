@@ -58,6 +58,12 @@ model User {
   externalIntegrations ExternalIntegration[]
   billingCustomer   BillingCustomer?
 
+  // DPM Academy — learning layer
+  academyProgress   UserAcademyProgress[]
+  badges            UserBadge[]
+  learningEvents    LearningEvent[]
+  actionValidations ActionValidation[]
+
   // Focus timer daily goal (minutes)
   dailyFocusGoalMins Int @default(120)
 }
@@ -1180,6 +1186,14 @@ model UserPreferences {
   selectedCalendars String[] @default([]) // external calendar ids chosen to display
   recurringTasks    Json? // [{ id, title, emoji, duration }] chosen during onboarding
 
+  // Focus Music preferences (real, honest — no simulated OAuth)
+  // { provider, connected, selectedPlaylistId, showVignette, startWithSession, muteOnBreak, volume }
+  music Json?
+
+  // Reminders Center + Academy tour completions (UI prefs / lightweight flags)
+  reminders Json?
+  toursSeen String[] @default([]) // tourIds completed (mirror of LearningEvent tour.completed)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -1326,4 +1340,141 @@ model AuditLog {
 
   @@index([userId])
   @@index([action, createdAt])
+}
+
+// ============================================
+// DPM ACADEMY — learning / mastery layer
+// Progress is derived from REAL actions via LearningEvent.
+// No seeded progress, no localStorage: the backend is the source of truth.
+// ============================================
+
+enum AcademyLevel {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+}
+
+enum AcademyAssetType {
+  VIDEO
+  TRANSCRIPT
+  GUIDE
+  CHECKLIST
+}
+
+enum AcademyStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  ACTION_REQUIRED
+  COMPLETED
+}
+
+enum ValidationStatus {
+  PENDING
+  VALIDATED
+}
+
+// Authored curriculum (reference content, seeded server-side). NOT user data.
+model AcademyModule {
+  id                 String       @id @default(cuid())
+  slug               String       @unique
+  path               String // domain: tasks|calendar|habits|goals|journal|leah|planning|automations|collaboration|sync|music|devices|settings
+  level              AcademyLevel
+  titleKey           String // next-intl message key
+  summaryKey         String
+  durationMinutes    Int
+  xp                 Int
+  badgeId            String?
+  requiredActionType String? // e.g. "task.created" | null for soft/leah modules
+  actionRoute        String?
+  order              Int
+  isActive           Boolean      @default(true)
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  assets   AcademyLessonAsset[]
+  progress UserAcademyProgress[]
+
+  @@index([path, level, order])
+}
+
+model AcademyLessonAsset {
+  id              String           @id @default(cuid())
+  moduleId        String
+  type            AcademyAssetType
+  locale          String // "fr" | "en"
+  url             String?
+  content         String?          @db.Text
+  durationSeconds Int?
+  metadata        Json?
+  createdAt       DateTime         @default(now())
+
+  module AcademyModule @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+
+  @@index([moduleId, locale])
+}
+
+model UserAcademyProgress {
+  id                   String        @id @default(cuid())
+  userId               String
+  moduleId             String
+  status               AcademyStatus @default(NOT_STARTED)
+  videoSeenAt          DateTime?
+  transcriptReadAt     DateTime?
+  checklistCompletedAt DateTime?
+  questionAnsweredAt   DateTime?
+  completedAt          DateTime?
+  xpAwarded            Int           @default(0)
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+
+  user   User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  module AcademyModule @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, moduleId])
+  @@index([userId, status])
+}
+
+model UserBadge {
+  id             String   @id @default(cuid())
+  userId         String
+  badgeId        String
+  earnedAt       DateTime @default(now())
+  sourceModuleId String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, badgeId])
+  @@index([userId])
+}
+
+// The event log: real actions across the app. Academy validation reads THIS,
+// never a count > baseline heuristic.
+model LearningEvent {
+  id         String   @id @default(cuid())
+  userId     String
+  type       String // task.created, habit.checked, journal.weekly_review_created, tour.completed, device.connected, music.connected...
+  entityType String?
+  entityId   String?
+  moduleId   String?
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type, createdAt])
+}
+
+model ActionValidation {
+  id                 String           @id @default(cuid())
+  userId             String
+  moduleId           String
+  requiredActionType String
+  status             ValidationStatus @default(PENDING)
+  validatedByEventId String?
+  createdAt          DateTime         @default(now())
+  validatedAt        DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, moduleId])
 }
